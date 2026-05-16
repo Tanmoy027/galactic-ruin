@@ -27,15 +27,16 @@ export function initWebGL(canvas: HTMLCanvasElement): WebGLController {
     console.error('WebGL not supported');
     return { resize: () => { }, cleanup: () => { } };
   }
+  const context = gl;
 
   // Set clear color to near-black (0.0, 0.0, 0.05, 1.0)
-  gl.clearColor(0.0, 0.0, 0.05, 1.0);
+  context.clearColor(0.0, 0.0, 0.05, 1.0);
 
-  const vs = createShader(gl, gl.VERTEX_SHADER, vertexShaderSource);
-  const fs = createShader(gl, gl.FRAGMENT_SHADER, fragmentShaderSource);
+  const vs = createShader(context, context.VERTEX_SHADER, vertexShaderSource);
+  const fs = createShader(context, context.FRAGMENT_SHADER, fragmentShaderSource);
   if (!vs || !fs) return { resize: () => { }, cleanup: () => { } };
 
-  const program = createProgram(gl, vs, fs);
+  const program = createProgram(context, vs, fs);
   if (!program) return { resize: () => { }, cleanup: () => { } };
 
   // Triangle vertices (centered near the bottom)
@@ -47,32 +48,31 @@ export function initWebGL(canvas: HTMLCanvasElement): WebGLController {
   ]);
 
   // Create buffer
-  const buffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+  const buffer = context.createBuffer();
+  context.bindBuffer(context.ARRAY_BUFFER, buffer);
+  context.bufferData(context.ARRAY_BUFFER, vertices, context.STATIC_DRAW);
 
   // Get attribute location
-  const aPosition = gl.getAttribLocation(program, 'a_position');
+  const aPosition = context.getAttribLocation(program, 'a_position');
 
   let animationFrameId: number;
 
   function resize() {
     if (resizeCanvasToDisplaySize(canvas)) {
-      gl.viewport(0, 0, canvas.width, canvas.height);
+      context.viewport(0, 0, canvas.width, canvas.height);
     }
   }
 
   function draw() {
-    if (!gl) return;
     resize();
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    context.clear(context.COLOR_BUFFER_BIT);
 
-    gl.useProgram(program);
-    gl.enableVertexAttribArray(aPosition);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.vertexAttribPointer(aPosition, 2, gl.FLOAT, false, 0, 0);
+    context.useProgram(program);
+    context.enableVertexAttribArray(aPosition);
+    context.bindBuffer(context.ARRAY_BUFFER, buffer);
+    context.vertexAttribPointer(aPosition, 2, context.FLOAT, false, 0, 0);
 
-    gl.drawArrays(gl.TRIANGLE_FAN, 0, 3);
+    context.drawArrays(context.TRIANGLE_FAN, 0, 3);
 
     animationFrameId = requestAnimationFrame(draw);
   }

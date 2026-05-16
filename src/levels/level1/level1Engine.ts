@@ -24,15 +24,49 @@ type Obstacle = {
   mesh: THREE.Mesh;
   radius: number;
   speed: number;
+  velocityX: number;
+  velocityY: number;
+  wobblePhase: number;
+  wobbleSpeed: number;
+  wobbleAmount: number;
   hp: number;
   maxHp: number;
   hitFlash: number;
+  baseColor: THREE.Color;
   type: "asteroid" | "shard" | "heavy" | "ring";
 };
 
 type Bullet = {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   speed: number;
+  radius: number;
+};
+
+type Enemy = {
+  mesh: THREE.Group;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  fireCooldown: number;
+  entryX: number;
+  entryY: number;
+  entryZ: number;
+  baseX: number;
+  baseY: number;
+  targetZ: number;
+  arrival: number;
+  approachSpeed: number;
+  phase: number;
+  strafeAmplitude: number;
+  strafeSpeed: number;
+  bobAmplitude: number;
+  bobSpeed: number;
+};
+
+type EnemyBullet = {
+  mesh: THREE.Mesh;
+  velocity: THREE.Vector3;
   radius: number;
 };
 
@@ -61,17 +95,20 @@ export function startLevel1(
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
   renderer.setClearColor(0x000000, 1); // Pure black space
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.92;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x050510, 0.0015); // Subtler fog for depth
 
   const camera = new THREE.PerspectiveCamera(
-    65,
+    76,
     canvas.clientWidth / canvas.clientHeight,
     0.1,
     1000, // Increased far plane for better depth
   );
-  camera.position.set(0, 3, 9);
+  camera.position.set(0, 3.8, 11.4);
 
   const ambient = new THREE.AmbientLight(0x223355, 0.6); // Cooler ambient light
   const point = new THREE.PointLight(0x66aaff, 1.5, 300); // Brighter, bluer point light
@@ -83,12 +120,36 @@ export function startLevel1(
 
   scene.add(ambient, point, sunLight);
 
-  // Realistic starfield with multiple layers
+  // Soft circular sprites keep the stars from reading as harsh square pixels.
+  function createStarTexture() {
+    const textureCanvas = document.createElement("canvas");
+    textureCanvas.width = 64;
+    textureCanvas.height = 64;
+
+    const context = textureCanvas.getContext("2d");
+    if (!context) return null;
+
+    const gradient = context.createRadialGradient(32, 32, 2, 32, 32, 32);
+    gradient.addColorStop(0, "rgba(210, 228, 255, 0.85)");
+    gradient.addColorStop(0.22, "rgba(125, 170, 235, 0.45)");
+    gradient.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, textureCanvas.width, textureCanvas.height);
+
+    const texture = new THREE.CanvasTexture(textureCanvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  }
+
+  const starTexture = createStarTexture();
+
+  // A quieter starfield makes the play space feel larger and less arcade-like.
   const starGroup = new THREE.Group();
 
   // Distant background stars
   const distantStarsGeometry = new THREE.BufferGeometry();
-  const distantStarCount = 2000;
+  const distantStarCount = 1400;
   const distantStarPositions = new Float32Array(distantStarCount * 3);
 
   for (let i = 0; i < distantStarCount; i += 1) {
@@ -104,10 +165,15 @@ export function startLevel1(
   );
 
   const distantStarMaterial = new THREE.PointsMaterial({
-    color: 0x88aaff,
-    size: 0.5,
+    color: 0x5875a8,
+    size: 0.75,
     sizeAttenuation: true,
     transparent: true,
+    opacity: 0.34,
+    alphaTest: 0.01,
+    depthWrite: false,
+    map: starTexture ?? undefined,
+    blending: THREE.AdditiveBlending,
   });
 
   const distantStars = new THREE.Points(distantStarsGeometry, distantStarMaterial);
@@ -115,7 +181,7 @@ export function startLevel1(
 
   // Mid-range stars with color variation
   const midStarsGeometry = new THREE.BufferGeometry();
-  const midStarCount = 800;
+  const midStarCount = 360;
   const midStarPositions = new Float32Array(midStarCount * 3);
   const midStarColors = new Float32Array(midStarCount * 3);
 
@@ -125,25 +191,24 @@ export function startLevel1(
     midStarPositions[i3 + 1] = THREE.MathUtils.randFloatSpread(100);
     midStarPositions[i3 + 2] = THREE.MathUtils.randFloat(-300, -50);
 
-    // Realistic star color temperatures
+    // Cool star temperatures, intentionally kept away from pure white.
     const temp = Math.random();
-    if (temp < 0.6) {
-      // Cool white stars
-      midStarColors[i3] = 0.9;
-      midStarColors[i3 + 1] = 0.9;
-      midStarColors[i3 + 2] = 1.0;
-    } else if (temp < 0.8) {
-      // Warm white stars
-      midStarColors[i3] = 1.0;
-      midStarColors[i3 + 1] = 0.95;
-      midStarColors[i3 + 2] = 0.9;
+    if (temp < 0.7) {
+      midStarColors[i3] = 0.38;
+      midStarColors[i3 + 1] = 0.5;
+      midStarColors[i3 + 2] = 0.78;
+    } else if (temp < 0.92) {
+      midStarColors[i3] = 0.48;
+      midStarColors[i3 + 1] = 0.61;
+      midStarColors[i3 + 2] = 0.86;
     } else {
-      // Slightly colored stars
-      midStarColors[i3] = 1.0;
-      midStarColors[i3 + 1] = 0.9;
-      midStarColors[i3 + 2] = 0.8;
+      midStarColors[i3] = 0.62;
+      midStarColors[i3 + 1] = 0.67;
+      midStarColors[i3 + 2] = 0.88;
     }
   }
+
+  const midStarBaseColors = new Float32Array(midStarColors);
 
   midStarsGeometry.setAttribute(
     "position",
@@ -155,50 +220,79 @@ export function startLevel1(
   );
 
   const midStarMaterial = new THREE.PointsMaterial({
-    size: 0.8,
+    size: 1.2,
     sizeAttenuation: true,
     vertexColors: true,
     transparent: true,
+    opacity: 0.42,
+    alphaTest: 0.01,
+    depthWrite: false,
+    map: starTexture ?? undefined,
+    blending: THREE.AdditiveBlending,
   });
 
   const midStars = new THREE.Points(midStarsGeometry, midStarMaterial);
   starGroup.add(midStars);
 
-  // Foreground stars for parallax effect
-  const fgStarsGeometry = new THREE.BufferGeometry();
-  const fgStarCount = 400;
-  const fgStarPositions = new Float32Array(fgStarCount * 3);
-
-  for (let i = 0; i < fgStarCount; i += 1) {
-    const i3 = i * 3;
-    fgStarPositions[i3] = THREE.MathUtils.randFloatSpread(100);
-    fgStarPositions[i3 + 1] = THREE.MathUtils.randFloatSpread(50);
-    fgStarPositions[i3 + 2] = THREE.MathUtils.randFloat(-150, 0);
-  }
-
-  fgStarsGeometry.setAttribute(
-    "position",
-    new THREE.BufferAttribute(fgStarPositions, 3),
-  );
-
-  const fgStarMaterial = new THREE.PointsMaterial({
-    color: 0xffffff,
-    size: 1.2,
-    sizeAttenuation: true,
-    transparent: true,
-  });
-
-  const fgStars = new THREE.Points(fgStarsGeometry, fgStarMaterial);
-  starGroup.add(fgStars);
-
   scene.add(starGroup);
 
-  // Add a realistic background nebula with subtle color variation
+  function createNebulaTexture(
+    innerColor: string,
+    middleColor: string,
+    outerColor = "rgba(0, 0, 0, 0)",
+  ) {
+    const textureCanvas = document.createElement("canvas");
+    textureCanvas.width = 256;
+    textureCanvas.height = 256;
+
+    const context = textureCanvas.getContext("2d");
+    if (!context) return null;
+
+    const gradient = context.createRadialGradient(128, 128, 12, 128, 128, 128);
+    gradient.addColorStop(0, innerColor);
+    gradient.addColorStop(0.45, middleColor);
+    gradient.addColorStop(1, outerColor);
+
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, textureCanvas.width, textureCanvas.height);
+
+    const texture = new THREE.CanvasTexture(textureCanvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  }
+
+  const nebulaTextures = [
+    createNebulaTexture("rgba(44, 114, 255, 0.34)", "rgba(14, 38, 104, 0.18)"),
+    createNebulaTexture("rgba(173, 76, 255, 0.22)", "rgba(55, 18, 98, 0.16)"),
+    createNebulaTexture("rgba(18, 220, 205, 0.18)", "rgba(8, 57, 62, 0.12)"),
+  ];
+
+  const nebulaSprites = [
+    { position: [-110, 36, -320], scale: [240, 140], textureIndex: 0 },
+    { position: [120, -34, -330], scale: [220, 130], textureIndex: 1 },
+    { position: [8, 52, -360], scale: [260, 150], textureIndex: 2 },
+  ].map(({ position, scale, textureIndex }) => {
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: nebulaTextures[textureIndex] ?? undefined,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    sprite.position.set(position[0], position[1], position[2]);
+    sprite.scale.set(scale[0], scale[1], 1);
+    scene.add(sprite);
+    return sprite;
+  });
+
+  // Add a realistic background nebula shell with subtle color variation
   const nebulaGeometry = new THREE.SphereGeometry(400, 64, 64);
   const nebulaMaterial = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.02, 0.01, 0.05),
+    color: new THREE.Color(0.03, 0.02, 0.08),
     transparent: true,
-    opacity: 0.08,
+    opacity: 0.12,
     side: THREE.BackSide,
   });
   const nebula = new THREE.Mesh(nebulaGeometry, nebulaMaterial);
@@ -207,25 +301,30 @@ export function startLevel1(
   const ship = new THREE.Group();
   ship.position.set(0, 0, 0);
 
-  // Enhanced ship materials with better metallic finish
+  // Player ship: a broader interceptor silhouette, not a toy jet.
   const shipBodyMaterial = new THREE.MeshStandardMaterial({
-    color: 0xa0c8ff,
-    metalness: 0.7,
-    roughness: 0.2,
-    envMapIntensity: 0.5,
+    color: 0x8da2b8,
+    metalness: 0.78,
+    roughness: 0.24,
+    envMapIntensity: 0.65,
   });
 
   const shipAccentMaterial = new THREE.MeshStandardMaterial({
-    color: 0x4ac9ff,
-    metalness: 0.8,
-    roughness: 0.15,
-    emissive: 0x1c4a6b,
-    emissiveIntensity: 0.5,
+    color: 0x2f7ea4,
+    metalness: 0.82,
+    roughness: 0.18,
+    emissive: 0x12364e,
+    emissiveIntensity: 0.55,
   });
 
-  // Detailed fuselage with multiple segments
+  const shipDarkMaterial = new THREE.MeshStandardMaterial({
+    color: 0x18232f,
+    metalness: 0.72,
+    roughness: 0.34,
+  });
+
   const fuselageMain = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.35, 0.5, 1.8, 16, 1, false),
+    new THREE.CylinderGeometry(0.28, 0.56, 2.25, 18, 1, false),
     shipBodyMaterial,
   );
   fuselageMain.rotation.x = Math.PI / 2;
@@ -233,24 +332,23 @@ export function startLevel1(
 
   // Cockpit section
   const fuselageFront = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.35, 0.35, 0.5, 16, 1, false),
+    new THREE.CylinderGeometry(0.24, 0.32, 0.7, 18, 1, false),
     shipBodyMaterial,
   );
   fuselageFront.rotation.x = Math.PI / 2;
-  fuselageFront.position.z = -1.15;
+  fuselageFront.position.z = -1.35;
   ship.add(fuselageFront);
 
   const nose = new THREE.Mesh(
-    new THREE.ConeGeometry(0.35, 1.2, 16),
+    new THREE.ConeGeometry(0.3, 1.45, 18),
     shipAccentMaterial,
   );
   nose.rotation.x = Math.PI / 2;
-  nose.position.z = -1.6;
+  nose.position.z = -1.95;
   ship.add(nose);
 
-  // Enhanced cockpit with better transparency
   const cockpit = new THREE.Mesh(
-    new THREE.SphereGeometry(0.32, 16, 16),
+    new THREE.SphereGeometry(0.34, 18, 18),
     new THREE.MeshStandardMaterial({
       color: 0x7be7ff,
       emissive: 0x3ab5ff,
@@ -261,49 +359,89 @@ export function startLevel1(
       metalness: 0.9,
     }),
   );
-  cockpit.position.set(0, 0.25, -0.2);
+  cockpit.scale.set(0.82, 0.58, 1.05);
+  cockpit.position.set(0, 0.28, -0.48);
   ship.add(cockpit);
 
-  // Improved wings with swept-back design
-  const wingGeometry = new THREE.BoxGeometry(1.8, 0.05, 0.7);
+  const dorsalSpine = new THREE.Mesh(
+    new THREE.BoxGeometry(0.18, 0.18, 1.38),
+    shipAccentMaterial,
+  );
+  dorsalSpine.position.set(0, 0.18, 0.35);
+  ship.add(dorsalSpine);
+
+  const wingGeometry = new THREE.BoxGeometry(2.3, 0.08, 0.95);
   const leftWing = new THREE.Mesh(wingGeometry, shipBodyMaterial);
-  leftWing.position.set(-1.0, -0.1, 0.0);
-  leftWing.rotation.z = 0.15;
-  leftWing.rotation.y = -0.1;
+  leftWing.position.set(-1.18, -0.08, 0.18);
+  leftWing.rotation.z = 0.18;
+  leftWing.rotation.y = -0.22;
   ship.add(leftWing);
   const rightWing = leftWing.clone();
-  rightWing.position.x = 1.0;
-  rightWing.rotation.z = -0.15;
-  rightWing.rotation.y = 0.1;
+  rightWing.position.x = 1.18;
+  rightWing.rotation.z = -0.18;
+  rightWing.rotation.y = 0.22;
   ship.add(rightWing);
 
-  // Enhanced engine pods with additional details
-  const enginePodGeometry = new THREE.CylinderGeometry(0.18, 0.22, 0.8, 12);
+  const tailFinGeometry = new THREE.BoxGeometry(0.1, 0.62, 0.82);
+  const leftTailFin = new THREE.Mesh(tailFinGeometry, shipAccentMaterial);
+  leftTailFin.position.set(-0.52, 0.3, 0.95);
+  leftTailFin.rotation.z = 0.24;
+  ship.add(leftTailFin);
+  const rightTailFin = leftTailFin.clone();
+  rightTailFin.position.x = 0.52;
+  rightTailFin.rotation.z = -0.24;
+  ship.add(rightTailFin);
+
+  const cannonGeometry = new THREE.CylinderGeometry(0.05, 0.05, 1.2, 10);
+  const leftCannon = new THREE.Mesh(cannonGeometry, shipDarkMaterial);
+  leftCannon.rotation.x = Math.PI / 2;
+  leftCannon.position.set(-1.62, -0.08, -0.42);
+  ship.add(leftCannon);
+  const rightCannon = leftCannon.clone();
+  rightCannon.position.x = 1.62;
+  ship.add(rightCannon);
+
+  const enginePodGeometry = new THREE.CylinderGeometry(0.22, 0.3, 1.08, 14);
   const leftPod = new THREE.Mesh(enginePodGeometry, shipAccentMaterial);
   leftPod.rotation.x = Math.PI / 2;
-  leftPod.position.set(-0.55, -0.25, 0.9);
+  leftPod.position.set(-0.72, -0.22, 1.08);
   ship.add(leftPod);
   const rightPod = leftPod.clone();
-  rightPod.position.x = 0.55;
+  rightPod.position.x = 0.72;
   ship.add(rightPod);
 
-  // Engine exhaust grills
-  const grillGeometry = new THREE.CylinderGeometry(0.12, 0.12, 0.1, 8);
+  const intakeGeometry = new THREE.CylinderGeometry(0.2, 0.2, 0.12, 12);
+  const leftIntake = new THREE.Mesh(intakeGeometry, shipDarkMaterial);
+  leftIntake.rotation.x = Math.PI / 2;
+  leftIntake.position.set(-0.72, -0.22, 0.48);
+  ship.add(leftIntake);
+  const rightIntake = leftIntake.clone();
+  rightIntake.position.x = 0.72;
+  ship.add(rightIntake);
+
+  const grillGeometry = new THREE.CylinderGeometry(0.17, 0.17, 0.12, 10);
   const leftGrill = new THREE.Mesh(grillGeometry, new THREE.MeshStandardMaterial({
     color: 0x112233,
     metalness: 0.9,
     roughness: 0.3,
   }));
   leftGrill.rotation.x = Math.PI / 2;
-  leftGrill.position.set(-0.55, -0.25, 1.3);
+  leftGrill.position.set(-0.72, -0.22, 1.62);
   ship.add(leftGrill);
   const rightGrill = leftGrill.clone();
-  rightGrill.position.x = 0.55;
+  rightGrill.position.x = 0.72;
   ship.add(rightGrill);
 
   const muzzle = new THREE.Object3D();
-  muzzle.position.set(0, 0, -1.7);
+  muzzle.position.set(0, 0, -2.3);
   ship.add(muzzle);
+
+  const shipMaterialEmissives = new Map<THREE.MeshStandardMaterial, THREE.Color>();
+  ship.traverse((child) => {
+    if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
+      shipMaterialEmissives.set(child.material, child.material.emissive.clone());
+    }
+  });
 
   scene.add(ship);
 
@@ -393,6 +531,8 @@ export function startLevel1(
   scene.add(planetGlow);
 
   const bullets: Bullet[] = [];
+  const enemyShips: Enemy[] = [];
+  const enemyBullets: EnemyBullet[] = [];
   const obstacles: Obstacle[] = [];
   const bursts: Burst[] = [];
 
@@ -401,15 +541,20 @@ export function startLevel1(
   let lastHudPush = 0;
   let stageComplete = false;
   let gameOver = false;
-  let spawnTimer = 0.5;
+  let spawnTimer = 0.7;
+  let sideObstacleTimer = 2.4;
+  let enemySpawnTimer = 1.25;
   let lastShot = 0;
   let invulnerable = 0;
   let paused = false;
   let flashEffect = 0; // For ship hit flash effect
 
   const shipRadius = 1.1;
+  const playfieldX = 12.5;
+  const playfieldY = 6.8;
   const tempVector = new THREE.Vector3();
   const muzzleWorld = new THREE.Vector3();
+  const enemyAimVector = new THREE.Vector3();
 
   // Enhanced asteroid material with texture-like appearance
   const asteroidMaterial = new THREE.MeshStandardMaterial({
@@ -450,22 +595,79 @@ export function startLevel1(
     side: THREE.DoubleSide,
   });
 
-  function spawnObstacle() {
+  function disposeObject3D(object: THREE.Object3D) {
+    object.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        if (Array.isArray(child.material)) {
+          child.material.forEach((mat) => mat.dispose());
+        } else {
+          child.material.dispose();
+        }
+      }
+    });
+  }
+
+  function roughenAsteroidGeometry(
+    geometry: THREE.BufferGeometry,
+    amount = 0.22,
+  ) {
+    const positions = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const vertex = new THREE.Vector3();
+
+    for (let i = 0; i < positions.count; i += 1) {
+      vertex.fromBufferAttribute(positions, i);
+      vertex.multiplyScalar(1 + THREE.MathUtils.randFloatSpread(amount));
+      positions.setXYZ(i, vertex.x, vertex.y, vertex.z);
+    }
+
+    positions.needsUpdate = true;
+    geometry.computeVertexNormals();
+  }
+
+  type SpawnObstacleOptions = {
+    forcedType?: Obstacle["type"];
+    z?: number;
+    x?: number;
+    y?: number;
+    speedMultiplier?: number;
+    scaleMultiplier?: number;
+    velocityX?: number;
+    velocityY?: number;
+    wobbleAmount?: number;
+  };
+
+  function spawnObstacle({
+    forcedType,
+    z = -200,
+    x,
+    y,
+    speedMultiplier = 1,
+    scaleMultiplier = 1,
+    velocityX: requestedVelocityX,
+    velocityY: requestedVelocityY,
+    wobbleAmount: requestedWobbleAmount,
+  }: SpawnObstacleOptions = {}) {
     const roll = Math.random();
     const adjustedScore = hud.score / 100; // Scale score for progression
 
-    // Weighted spawning based on score for progressive difficulty
-    const shardChance = Math.min(0.4, 0.25 + adjustedScore * 0.002);
-    const ringChance = Math.min(0.2, 0.15 + adjustedScore * 0.001);
-    const heavyChance = Math.min(0.2, adjustedScore * 0.003);
+    // Stage one should feel like an asteroid belt first, with exotic threats arriving later.
+    const shardChance = Math.min(0.18, 0.04 + adjustedScore * 0.0012);
+    const ringChance = adjustedScore < 1
+      ? 0
+      : Math.min(0.08, (adjustedScore - 1) * 0.0008);
+    const heavyChance = adjustedScore < 2
+      ? 0
+      : Math.min(0.08, (adjustedScore - 2) * 0.001);
 
-    const type: Obstacle["type"] = roll < shardChance
-      ? "shard"
-      : roll < shardChance + ringChance
-        ? "ring"
-        : roll < shardChance + ringChance + heavyChance
-          ? "heavy"
-          : "asteroid";
+    const type: Obstacle["type"] = forcedType ??
+      (roll < shardChance
+        ? "shard"
+        : roll < shardChance + ringChance
+          ? "ring"
+          : roll < shardChance + ringChance + heavyChance
+            ? "heavy"
+            : "asteroid");
 
     let geometry: THREE.BufferGeometry;
     let material: THREE.Material;
@@ -499,14 +701,26 @@ export function startLevel1(
           geometry = new THREE.OctahedronGeometry(THREE.MathUtils.randFloat(0.8, 1.4), 1);
         }
         material = asteroidMaterial.clone();
+        roughenAsteroidGeometry(geometry);
     }
 
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(
-      THREE.MathUtils.randFloatSpread(18),
-      THREE.MathUtils.randFloatSpread(10),
-      -200, // Start further back
-    );
+
+    if (type === "asteroid") {
+      mesh.scale.set(
+        THREE.MathUtils.randFloat(0.7, 1.04) * scaleMultiplier,
+        THREE.MathUtils.randFloat(0.68, 1.02) * scaleMultiplier,
+        THREE.MathUtils.randFloat(0.7, 1.08) * scaleMultiplier,
+      );
+
+      if (material instanceof THREE.MeshStandardMaterial) {
+        material.color.setHSL(
+          THREE.MathUtils.randFloat(0.04, 0.1),
+          THREE.MathUtils.randFloat(0.08, 0.2),
+          THREE.MathUtils.randFloat(0.23, 0.34),
+        );
+      }
+    }
 
     // Add rotation for more dynamic movement
     mesh.rotation.set(
@@ -525,24 +739,341 @@ export function startLevel1(
             : THREE.MathUtils.randFloat(7, 12);
 
     // Speed increases with player score
-    const speed = baseSpeed * (1 + adjustedScore * 0.05);
+    const speed = baseSpeed * (1 + adjustedScore * 0.05) * speedMultiplier;
+
+    const travelTime = Math.max(1, (14 - z) / speed);
+    let startX = x;
+    let startY = y;
+    let velocityX = requestedVelocityX ?? THREE.MathUtils.randFloatSpread(0.45);
+    let velocityY = requestedVelocityY ?? THREE.MathUtils.randFloatSpread(0.3);
+
+    if (
+      startX === undefined &&
+      startY === undefined &&
+      requestedVelocityX === undefined &&
+      requestedVelocityY === undefined
+    ) {
+      const spawnRoll = Math.random();
+      const targetX = THREE.MathUtils.randFloat(-playfieldX + 1.2, playfieldX - 1.2);
+      const targetY = THREE.MathUtils.randFloat(-playfieldY + 1, playfieldY - 1);
+
+      if (spawnRoll < 0.48) {
+        startX = THREE.MathUtils.randFloatSpread(playfieldX * 2);
+        startY = THREE.MathUtils.randFloatSpread(playfieldY * 2);
+      } else if (spawnRoll < 0.68) {
+        startX = -playfieldX - 3;
+        startY = THREE.MathUtils.randFloatSpread(playfieldY * 2);
+      } else if (spawnRoll < 0.88) {
+        startX = playfieldX + 3;
+        startY = THREE.MathUtils.randFloatSpread(playfieldY * 2);
+      } else if (spawnRoll < 0.94) {
+        startX = THREE.MathUtils.randFloatSpread(playfieldX * 2);
+        startY = playfieldY + 2.2;
+      } else {
+        startX = THREE.MathUtils.randFloatSpread(playfieldX * 2);
+        startY = -playfieldY - 2.2;
+      }
+
+      velocityX = (targetX - startX) / travelTime;
+      velocityY = (targetY - startY) / travelTime;
+    } else {
+      startX ??= THREE.MathUtils.randFloatSpread(playfieldX * 2);
+      startY ??= THREE.MathUtils.randFloatSpread(playfieldY * 2);
+    }
+
+    mesh.position.set(startX, startY, z);
 
     const hp = type === "shard" ? 1 : type === "heavy" ? Math.min(6, 3 + Math.floor(adjustedScore / 20)) : 2;
     const radius =
       type === "heavy" ? 2.5 : type === "ring" ? 1.2 : type === "shard" ? 0.7 : 1.1;
+    const baseColor = material instanceof THREE.MeshStandardMaterial
+      ? material.color.clone()
+      : new THREE.Color(0xffffff);
 
     const obstacle: Obstacle = {
       mesh,
       radius,
       speed,
+      velocityX,
+      velocityY,
+      wobblePhase: Math.random() * Math.PI * 2,
+      wobbleSpeed: THREE.MathUtils.randFloat(0.7, 1.6),
+      wobbleAmount: requestedWobbleAmount ?? THREE.MathUtils.randFloat(0.08, 0.28),
       hp,
       maxHp: hp,
       hitFlash: 0,
+      baseColor,
       type,
     };
     obstacles.push(obstacle);
     scene.add(mesh);
   }
+
+  function primeOpeningField() {
+    const openingDepths = [-66, -94, -124, -158, -184, -112, -176];
+
+    for (let i = 0; i < openingDepths.length; i += 1) {
+      const z = openingDepths[i] + THREE.MathUtils.randFloatSpread(8);
+      let x = THREE.MathUtils.randFloatSpread(16);
+      let y = THREE.MathUtils.randFloatSpread(9);
+
+      // Keep the closest early rocks challenging, not unfair.
+      if (z > -85 && Math.abs(x) < 2.2 && Math.abs(y) < 1.8) {
+        x += x < 0 ? -3.2 : 3.2;
+        y += y < 0 ? -1.4 : 1.4;
+      }
+
+      spawnObstacle({
+        forcedType: i === 4 ? "shard" : "asteroid",
+        z,
+        x,
+        y,
+        speedMultiplier: THREE.MathUtils.randFloat(0.88, 1.08),
+        scaleMultiplier: THREE.MathUtils.randFloat(0.78, 0.96),
+      });
+    }
+  }
+
+  primeOpeningField();
+
+  function spawnCrossingObstacle() {
+    const entryRoll = Math.random();
+    const z = THREE.MathUtils.randFloat(-92, -38);
+    const speedMultiplier = THREE.MathUtils.randFloat(0.72, 0.95);
+
+    if (entryRoll < 0.25) {
+      spawnObstacle({
+        forcedType: Math.random() < 0.14 ? "shard" : "asteroid",
+        z,
+        x: -playfieldX - 3.6,
+        y: THREE.MathUtils.randFloat(-playfieldY, playfieldY),
+        speedMultiplier,
+        scaleMultiplier: THREE.MathUtils.randFloat(0.62, 0.86),
+        velocityX: THREE.MathUtils.randFloat(1.3, 2.15),
+        velocityY: THREE.MathUtils.randFloatSpread(0.3),
+        wobbleAmount: THREE.MathUtils.randFloat(0.12, 0.3),
+      });
+    } else if (entryRoll < 0.5) {
+      spawnObstacle({
+        forcedType: Math.random() < 0.14 ? "shard" : "asteroid",
+        z,
+        x: playfieldX + 3.6,
+        y: THREE.MathUtils.randFloat(-playfieldY, playfieldY),
+        speedMultiplier,
+        scaleMultiplier: THREE.MathUtils.randFloat(0.62, 0.86),
+        velocityX: -THREE.MathUtils.randFloat(1.3, 2.15),
+        velocityY: THREE.MathUtils.randFloatSpread(0.3),
+        wobbleAmount: THREE.MathUtils.randFloat(0.12, 0.3),
+      });
+    } else if (entryRoll < 0.75) {
+      spawnObstacle({
+        forcedType: Math.random() < 0.14 ? "shard" : "asteroid",
+        z,
+        x: THREE.MathUtils.randFloat(-playfieldX, playfieldX),
+        y: playfieldY + 3,
+        speedMultiplier,
+        scaleMultiplier: THREE.MathUtils.randFloat(0.62, 0.86),
+        velocityX: THREE.MathUtils.randFloatSpread(0.35),
+        velocityY: -THREE.MathUtils.randFloat(1.05, 1.8),
+        wobbleAmount: THREE.MathUtils.randFloat(0.12, 0.3),
+      });
+    } else {
+      spawnObstacle({
+        forcedType: Math.random() < 0.14 ? "shard" : "asteroid",
+        z,
+        x: THREE.MathUtils.randFloat(-playfieldX, playfieldX),
+        y: -playfieldY - 3,
+        speedMultiplier,
+        scaleMultiplier: THREE.MathUtils.randFloat(0.62, 0.86),
+        velocityX: THREE.MathUtils.randFloatSpread(0.35),
+        velocityY: THREE.MathUtils.randFloat(1.05, 1.8),
+        wobbleAmount: THREE.MathUtils.randFloat(0.12, 0.3),
+      });
+    }
+  }
+
+  type SpawnEnemyOptions = {
+    immediate?: boolean;
+    baseX?: number;
+    baseY?: number;
+  };
+
+  function spawnEnemyShip({
+    immediate = false,
+    baseX = THREE.MathUtils.randFloat(-playfieldX + 2.4, playfieldX - 2.4),
+    baseY = THREE.MathUtils.randFloat(-playfieldY + 1.35, playfieldY - 1.35),
+  }: SpawnEnemyOptions = {}) {
+    const fighter = new THREE.Group();
+
+    const hullMaterial = new THREE.MeshStandardMaterial({
+      color: 0x934329,
+      emissive: 0x351108,
+      emissiveIntensity: 0.9,
+      metalness: 0.72,
+      roughness: 0.24,
+    });
+    const accentMaterial = new THREE.MeshStandardMaterial({
+      color: 0xff7a3d,
+      emissive: 0xff481d,
+      emissiveIntensity: 1.05,
+      metalness: 0.52,
+      roughness: 0.18,
+    });
+    const trimMaterial = new THREE.MeshStandardMaterial({
+      color: 0x230d12,
+      emissive: 0x190307,
+      emissiveIntensity: 0.45,
+      metalness: 0.78,
+      roughness: 0.3,
+    });
+
+    const fuselage = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.46, 1.7, 14),
+      hullMaterial,
+    );
+    fuselage.rotation.x = -Math.PI / 2;
+    fighter.add(fuselage);
+
+    const nose = new THREE.Mesh(
+      new THREE.ConeGeometry(0.38, 0.95, 14),
+      accentMaterial,
+    );
+    nose.rotation.x = -Math.PI / 2;
+    nose.position.z = 1.18;
+    fighter.add(nose);
+
+    const cockpitGlass = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 14, 14),
+      new THREE.MeshStandardMaterial({
+        color: 0xffb37b,
+        emissive: 0xff6a42,
+        emissiveIntensity: 1.1,
+        transparent: true,
+        opacity: 0.88,
+        metalness: 0.3,
+        roughness: 0.12,
+      }),
+    );
+    cockpitGlass.scale.set(0.92, 0.62, 1.08);
+    cockpitGlass.position.set(0, 0.18, 0.24);
+    fighter.add(cockpitGlass);
+
+    const wingGeometry = new THREE.BoxGeometry(2.1, 0.08, 0.72);
+    const leftWing = new THREE.Mesh(wingGeometry, hullMaterial);
+    leftWing.position.set(-1.02, -0.08, -0.05);
+    leftWing.rotation.z = -0.24;
+    leftWing.rotation.y = 0.18;
+    fighter.add(leftWing);
+    const rightWing = leftWing.clone();
+    rightWing.position.x = 1.02;
+    rightWing.rotation.z = 0.24;
+    rightWing.rotation.y = -0.18;
+    fighter.add(rightWing);
+
+    const spine = new THREE.Mesh(
+      new THREE.BoxGeometry(0.2, 0.18, 1.08),
+      trimMaterial,
+    );
+    spine.position.set(0, 0.16, -0.12);
+    fighter.add(spine);
+
+    const leftBlaster = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.045, 0.045, 0.92, 10),
+      trimMaterial,
+    );
+    leftBlaster.rotation.x = -Math.PI / 2;
+    leftBlaster.position.set(-1.4, -0.08, 0.24);
+    fighter.add(leftBlaster);
+    const rightBlaster = leftBlaster.clone();
+    rightBlaster.position.x = 1.4;
+    fighter.add(rightBlaster);
+
+    const engineGeometry = new THREE.CylinderGeometry(0.14, 0.18, 0.58, 12);
+    const leftEngine = new THREE.Mesh(engineGeometry, accentMaterial);
+    leftEngine.rotation.x = -Math.PI / 2;
+    leftEngine.position.set(-0.38, -0.13, -1.02);
+    fighter.add(leftEngine);
+    const rightEngine = leftEngine.clone();
+    rightEngine.position.x = 0.38;
+    fighter.add(rightEngine);
+
+    const glow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.34, 14, 14),
+      new THREE.MeshBasicMaterial({
+        color: 0xff6a42,
+        transparent: true,
+        opacity: 0.42,
+      }),
+    );
+    glow.position.set(0, 0, -1.02);
+    fighter.add(glow);
+
+    const threatLight = new THREE.PointLight(0xff6a42, 1.8, 13);
+    threatLight.position.set(0, 0.2, 0.5);
+    fighter.add(threatLight);
+
+    fighter.scale.setScalar(1.75);
+
+    const targetZ = THREE.MathUtils.randFloat(-24, -15);
+    const entryRoll = Math.random();
+    let entryX = baseX;
+    let entryY = baseY;
+    let entryZ = THREE.MathUtils.randFloat(-72, -52);
+
+    if (entryRoll < 0.3) {
+      entryX = -playfieldX - 4.2;
+      entryY = THREE.MathUtils.randFloat(-playfieldY, playfieldY);
+      entryZ = THREE.MathUtils.randFloat(-48, -34);
+    } else if (entryRoll < 0.6) {
+      entryX = playfieldX + 4.2;
+      entryY = THREE.MathUtils.randFloat(-playfieldY, playfieldY);
+      entryZ = THREE.MathUtils.randFloat(-48, -34);
+    } else if (entryRoll < 0.78) {
+      entryX = THREE.MathUtils.randFloat(-playfieldX, playfieldX);
+      entryY = playfieldY + 3.2;
+      entryZ = THREE.MathUtils.randFloat(-52, -36);
+    } else if (entryRoll < 0.96) {
+      entryX = THREE.MathUtils.randFloat(-playfieldX, playfieldX);
+      entryY = -playfieldY - 3.2;
+      entryZ = THREE.MathUtils.randFloat(-52, -36);
+    }
+
+    fighter.position.set(
+      immediate ? baseX : entryX,
+      immediate ? baseY : entryY,
+      immediate ? targetZ : entryZ,
+    );
+    scene.add(fighter);
+
+    enemyShips.push({
+      mesh: fighter,
+      radius: 2.05,
+      hp: 3,
+      maxHp: 3,
+      hitFlash: 0,
+      fireCooldown: THREE.MathUtils.randFloat(0.3, 0.85),
+      entryX,
+      entryY,
+      entryZ,
+      baseX,
+      baseY,
+      targetZ,
+      arrival: immediate ? 1 : 0,
+      approachSpeed: THREE.MathUtils.randFloat(0.75, 1.08),
+      phase: Math.random() * Math.PI * 2,
+      strafeAmplitude: THREE.MathUtils.randFloat(1.1, 2.2),
+      strafeSpeed: THREE.MathUtils.randFloat(0.82, 1.35),
+      bobAmplitude: THREE.MathUtils.randFloat(0.26, 0.72),
+      bobSpeed: THREE.MathUtils.randFloat(1.15, 1.9),
+    });
+  }
+
+  function primeEnemySquadron() {
+    spawnEnemyShip({ immediate: true, baseX: -4.8, baseY: 1.3 });
+    spawnEnemyShip({ immediate: true, baseX: 4.4, baseY: -1.1 });
+  }
+
+  primeEnemySquadron();
 
   function spawnBullet() {
     // Create a more detailed bullet with glow effect
@@ -570,6 +1101,34 @@ export function startLevel1(
     bulletGroup.position.copy(muzzleWorld);
     scene.add(bulletGroup);
     bullets.push({ mesh: bulletGroup, speed: 32, radius: 0.15 });
+  }
+
+  function spawnEnemyBullet(enemy: Enemy) {
+    const bullet = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 10, 10),
+      new THREE.MeshStandardMaterial({
+        color: 0xff6a42,
+        emissive: 0xff4d1f,
+        emissiveIntensity: 1.1,
+        roughness: 0.18,
+        metalness: 0.2,
+      }),
+    );
+    bullet.position.copy(enemy.mesh.position);
+    bullet.position.z += 0.75;
+
+    enemyAimVector
+      .copy(ship.position)
+      .sub(enemy.mesh.position)
+      .normalize()
+      .multiplyScalar(14);
+
+    scene.add(bullet);
+    enemyBullets.push({
+      mesh: bullet,
+      velocity: enemyAimVector.clone(),
+      radius: 0.18,
+    });
   }
 
   function spawnBurst(position: THREE.Vector3, color: number) {
@@ -634,12 +1193,7 @@ export function startLevel1(
             : 0xff8c42;
       spawnBurst(obstacle.mesh.position, burstColor);
       scene.remove(obstacle.mesh);
-      obstacle.mesh.geometry.dispose();
-      if (Array.isArray(obstacle.mesh.material)) {
-        obstacle.mesh.material.forEach((mat) => mat.dispose());
-      } else {
-        obstacle.mesh.material.dispose();
-      }
+      disposeObject3D(obstacle.mesh);
       obstacles.splice(obstacles.indexOf(obstacle), 1);
       const scoreGain =
         obstacle.type === "heavy"
@@ -653,14 +1207,28 @@ export function startLevel1(
     }
   }
 
-  function handlePlayerHit(obstacle: Obstacle) {
-    if (invulnerable > 0 || stageComplete || gameOver) return;
-    invulnerable = 0.8;
+  function handleEnemyHit(enemy: Enemy) {
+    enemy.hp -= 1;
+    enemy.hitFlash = 0.18;
+
+    if (enemy.hp <= 0) {
+      spawnBurst(enemy.mesh.position, 0xff6a42);
+      scene.remove(enemy.mesh);
+      disposeObject3D(enemy.mesh);
+      enemyShips.splice(enemyShips.indexOf(enemy), 1);
+      hud.score += 140;
+    }
+  }
+
+  function damagePlayer(amount: number, impactPosition: THREE.Vector3) {
+    if (invulnerable > 0 || stageComplete || gameOver) return false;
+
+    invulnerable = 0.7;
     flashEffect = 0.6; // Trigger flash effect
-    hud.shield -= 20;
+    hud.shield = Math.max(0, hud.shield - amount);
 
     // Screen shake effect
-    const shakeIntensity = 0.1;
+    const shakeIntensity = amount >= 30 ? 0.16 : 0.1;
     const originalPosition = camera.position.clone();
     camera.position.x += (Math.random() - 0.5) * shakeIntensity;
     camera.position.y += (Math.random() - 0.5) * shakeIntensity;
@@ -671,15 +1239,30 @@ export function startLevel1(
     }, 50);
 
     if (hud.shield <= 0) {
-      hud.lives -= 1;
-      hud.shield = 100;
-      if (hud.lives < 0) {
+      hud.lives = Math.max(0, hud.lives - 1);
+      if (hud.lives <= 0) {
         gameOver = true;
         hud.gameOver = true;
+        hud.shield = 0;
+        ship.visible = false;
+        spawnBurst(ship.position, 0xff7a4a);
+      } else {
+        hud.shield = 100;
+        invulnerable = 1.05;
       }
     }
-    spawnBurst(obstacle.mesh.position, 0xff4d4d);
+
+    spawnBurst(impactPosition, 0xff4d4d);
+    return true;
+  }
+
+  function handleObstacleCollision(obstacle: Obstacle) {
+    const damaged = damagePlayer(28, obstacle.mesh.position);
+    if (!damaged) {
+      spawnBurst(obstacle.mesh.position, 0xff4d4d);
+    }
     scene.remove(obstacle.mesh);
+    disposeObject3D(obstacle.mesh);
     obstacles.splice(obstacles.indexOf(obstacle), 1);
   }
 
@@ -704,7 +1287,7 @@ export function startLevel1(
   const clock = new THREE.Clock();
   let starTwinkleTime = 0;
 
-  const cameraOffset = new THREE.Vector3(0, 2.8, 8.5);
+  const cameraOffset = new THREE.Vector3(0, 3.7, 10.8);
 
   function animate() {
     const delta = clock.getDelta();
@@ -725,17 +1308,17 @@ export function startLevel1(
       for (let i = 0; i < midStarCount; i += 1) {
         if (Math.random() < 0.05) { // 5% chance to twinkle each frame
           const i3 = i * 3;
-          const baseBrightness = midStarColors[i3]; // Original R value
-          brightStarAttr.array[i3] = baseBrightness + Math.random() * 0.3;
-          brightStarAttr.array[i3 + 1] = baseBrightness + Math.random() * 0.3;
-          brightStarAttr.array[i3 + 2] = baseBrightness + Math.random() * 0.3;
+          const shimmer = 0.82 + Math.random() * 0.22;
+          brightStarAttr.array[i3] = midStarBaseColors[i3] * shimmer;
+          brightStarAttr.array[i3 + 1] = midStarBaseColors[i3 + 1] * shimmer;
+          brightStarAttr.array[i3 + 2] = midStarBaseColors[i3 + 2] * shimmer;
         }
       }
       brightStarAttr.needsUpdate = true;
       starTwinkleTime = 0;
     }
 
-    const moveSpeed = 8;
+    const moveSpeed = 8.6;
     let isMoving = false;
 
     if (keys.has("KeyA") || keys.has("ArrowLeft")) {
@@ -755,8 +1338,8 @@ export function startLevel1(
       isMoving = true;
     }
 
-    ship.position.x = THREE.MathUtils.clamp(ship.position.x, -7.5, 7.5);
-    ship.position.y = THREE.MathUtils.clamp(ship.position.y, -4, 4);
+    ship.position.x = THREE.MathUtils.clamp(ship.position.x, -playfieldX, playfieldX);
+    ship.position.y = THREE.MathUtils.clamp(ship.position.y, -playfieldY, playfieldY);
 
     // Enhance engine glow when moving
     if (isMoving) {
@@ -780,27 +1363,41 @@ export function startLevel1(
       hud.stageComplete = true;
     }
 
-    const starAttr = fgStars.geometry.getAttribute("position") as THREE.BufferAttribute;
-    for (let i = 0; i < fgStarCount; i += 1) {
-      const i3 = i * 3;
-      starAttr.array[i3 + 2] += delta * 12;
-      if (starAttr.array[i3 + 2] > 10) {
-        starAttr.array[i3 + 2] = -200;
-        starAttr.array[i3] = THREE.MathUtils.randFloatSpread(90);
-        starAttr.array[i3 + 1] = THREE.MathUtils.randFloatSpread(50);
-      }
-    }
-    starAttr.needsUpdate = true;
-
     spawnTimer -= delta;
-    const spawnInterval = Math.max(0.3, 1.1 - hud.score / 320);
+    const spawnInterval = Math.max(0.72, 1.34 - hud.score / 1200);
     if (spawnTimer <= 0) {
       spawnObstacle();
       spawnTimer = spawnInterval;
     }
 
+    sideObstacleTimer -= delta;
+    if (sideObstacleTimer <= 0) {
+      spawnCrossingObstacle();
+      sideObstacleTimer = THREE.MathUtils.randFloat(2.45, 3.65);
+    }
+
+    enemySpawnTimer -= delta;
+    const maxEnemyShips = hud.score > 520 ? 6 : hud.score > 180 ? 5 : 4;
+    if (enemySpawnTimer <= 0) {
+      if (enemyShips.length < maxEnemyShips) {
+        spawnEnemyShip();
+        enemySpawnTimer = THREE.MathUtils.randFloat(1.25, 2.1);
+      } else {
+        enemySpawnTimer = 0.65;
+      }
+    }
+
     for (const obstacle of obstacles) {
       obstacle.mesh.position.z += obstacle.speed * delta;
+      obstacle.mesh.position.x += obstacle.velocityX * delta;
+      obstacle.mesh.position.y += obstacle.velocityY * delta;
+      obstacle.mesh.position.x += Math.sin(elapsed * obstacle.wobbleSpeed + obstacle.wobblePhase) *
+        obstacle.wobbleAmount *
+        delta;
+      obstacle.mesh.position.y += Math.cos(elapsed * obstacle.wobbleSpeed + obstacle.wobblePhase) *
+        obstacle.wobbleAmount *
+        0.7 *
+        delta;
       obstacle.mesh.rotation.x += delta * 0.6;
       obstacle.mesh.rotation.y += delta * 0.8;
 
@@ -808,22 +1405,52 @@ export function startLevel1(
         obstacle.hitFlash -= delta;
         if (obstacle.hitFlash <= 0) {
           if (obstacle.mesh.material instanceof THREE.MeshStandardMaterial) {
-            const baseColor =
-              obstacle.type === "shard"
-                ? 0x3fd0ff
-                : obstacle.type === "heavy"
-                  ? 0xb44bff
-                  : obstacle.type === "ring"
-                    ? 0xf2a74b
-                    : 0x6c6c6c;
-            obstacle.mesh.material.color.set(baseColor);
+            obstacle.mesh.material.color.copy(obstacle.baseColor);
           }
         }
       }
     }
 
+    for (const enemy of enemyShips) {
+      enemy.arrival = Math.min(1, enemy.arrival + delta * enemy.approachSpeed);
+      const easedArrival = THREE.MathUtils.smootherstep(enemy.arrival, 0, 1);
+      enemy.mesh.position.z = THREE.MathUtils.lerp(
+        enemy.entryZ,
+        enemy.targetZ,
+        easedArrival,
+      );
+      enemy.mesh.position.x =
+        THREE.MathUtils.lerp(enemy.entryX, enemy.baseX, easedArrival) +
+        Math.sin(elapsed * enemy.strafeSpeed + enemy.phase) *
+          enemy.strafeAmplitude;
+      enemy.mesh.position.y =
+        THREE.MathUtils.lerp(enemy.entryY, enemy.baseY, easedArrival) +
+        Math.cos(elapsed * enemy.bobSpeed + enemy.phase) * enemy.bobAmplitude;
+      enemy.mesh.rotation.z =
+        -Math.sin(elapsed * enemy.strafeSpeed + enemy.phase) * 0.22;
+
+      enemy.fireCooldown -= delta;
+      if (
+        enemy.arrival > 0.28 &&
+        enemy.fireCooldown <= 0
+      ) {
+        spawnEnemyBullet(enemy);
+        enemy.fireCooldown = THREE.MathUtils.randFloat(0.95, 1.55);
+      }
+
+      if (enemy.hitFlash > 0) {
+        enemy.hitFlash -= delta;
+        const scale = enemy.hitFlash > 0 ? 1.08 : 1;
+        enemy.mesh.scale.setScalar(scale);
+      }
+    }
+
     for (const bullet of bullets) {
       bullet.mesh.position.z -= bullet.speed * delta;
+    }
+
+    for (const enemyBullet of enemyBullets) {
+      enemyBullet.mesh.position.addScaledVector(enemyBullet.velocity, delta);
     }
 
     for (const burst of bursts) {
@@ -860,20 +1487,29 @@ export function startLevel1(
 
       if (bulletPosition.z < -200) {
         scene.remove(bullet.mesh);
-        // Dispose of all children in the group
-        bullet.mesh.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            child.geometry.dispose();
-            if (Array.isArray(child.material)) {
-              child.material.forEach((mat) => mat.dispose());
-            } else {
-              child.material.dispose();
-            }
-          }
-        });
+        disposeObject3D(bullet.mesh);
         bullets.splice(i, 1);
         continue;
       }
+
+      let bulletConsumed = false;
+
+      for (let j = enemyShips.length - 1; j >= 0; j -= 1) {
+        const enemy = enemyShips[j];
+        if (
+          bulletPosition.distanceTo(enemy.mesh.position) <
+          bullet.radius + enemy.radius
+        ) {
+          scene.remove(bullet.mesh);
+          disposeObject3D(bullet.mesh);
+          bullets.splice(i, 1);
+          handleEnemyHit(enemy);
+          bulletConsumed = true;
+          break;
+        }
+      }
+
+      if (bulletConsumed) continue;
 
       for (let j = obstacles.length - 1; j >= 0; j -= 1) {
         const obstacle = obstacles[j];
@@ -882,17 +1518,7 @@ export function startLevel1(
           bullet.radius + obstacle.radius
         ) {
           scene.remove(bullet.mesh);
-          // Dispose of all children in the group
-          bullet.mesh.traverse((child) => {
-            if (child instanceof THREE.Mesh) {
-              child.geometry.dispose();
-              if (Array.isArray(child.material)) {
-                child.material.forEach((mat) => mat.dispose());
-              } else {
-                child.material.dispose();
-              }
-            }
-          });
+          disposeObject3D(bullet.mesh);
           bullets.splice(i, 1);
           handleHit(obstacle);
           break;
@@ -904,6 +1530,7 @@ export function startLevel1(
       const obstacle = obstacles[i];
       if (obstacle.mesh.position.z > 14) {
         scene.remove(obstacle.mesh);
+        disposeObject3D(obstacle.mesh);
         obstacles.splice(i, 1);
         continue;
       }
@@ -912,7 +1539,60 @@ export function startLevel1(
         ship.position.distanceTo(obstacle.mesh.position) <
         shipRadius + obstacle.radius
       ) {
-        handlePlayerHit(obstacle);
+        handleObstacleCollision(obstacle);
+      }
+    }
+
+    for (let i = enemyShips.length - 1; i >= 0; i -= 1) {
+      const enemy = enemyShips[i];
+      if (enemy.mesh.position.z > 14) {
+        scene.remove(enemy.mesh);
+        disposeObject3D(enemy.mesh);
+        enemyShips.splice(i, 1);
+        continue;
+      }
+
+      if (
+        ship.position.distanceTo(enemy.mesh.position) <
+        shipRadius + enemy.radius
+      ) {
+        const damaged = damagePlayer(34, enemy.mesh.position);
+        if (!damaged) {
+          spawnBurst(enemy.mesh.position, 0xff6a42);
+        }
+        scene.remove(enemy.mesh);
+        disposeObject3D(enemy.mesh);
+        enemyShips.splice(i, 1);
+      }
+    }
+
+    for (let i = enemyBullets.length - 1; i >= 0; i -= 1) {
+      const enemyBullet = enemyBullets[i];
+      const bulletPosition = enemyBullet.mesh.position;
+
+      if (
+        bulletPosition.z > 18 ||
+        bulletPosition.z < -220 ||
+        Math.abs(bulletPosition.x) > 24 ||
+        Math.abs(bulletPosition.y) > 16
+      ) {
+        scene.remove(enemyBullet.mesh);
+        disposeObject3D(enemyBullet.mesh);
+        enemyBullets.splice(i, 1);
+        continue;
+      }
+
+      if (
+        ship.position.distanceTo(bulletPosition) <
+        shipRadius + enemyBullet.radius
+      ) {
+        const damaged = damagePlayer(12, bulletPosition);
+        if (!damaged) {
+          spawnBurst(bulletPosition, 0xff6a42);
+        }
+        scene.remove(enemyBullet.mesh);
+        disposeObject3D(enemyBullet.mesh);
+        enemyBullets.splice(i, 1);
       }
     }
 
@@ -930,19 +1610,9 @@ export function startLevel1(
     } else if (flashEffect < 0) {
       // Reset ship materials to normal
       flashEffect = 0;
-      ship.traverse((child) => {
-        if (child instanceof THREE.Mesh) {
-          if (child === fuselageMain || child === fuselageFront) {
-            (child.material as THREE.MeshStandardMaterial).emissive = new THREE.Color(0x1c4a6b);
-          } else if (child === nose || child === leftPod || child === rightPod || child === leftGrill || child === rightGrill) {
-            (child.material as THREE.MeshStandardMaterial).emissive = new THREE.Color(0x1c4a6b);
-          } else if (child === cockpit) {
-            (child.material as THREE.MeshStandardMaterial).emissive = new THREE.Color(0x3ab5ff);
-          } else if (child === leftWing || child === rightWing) {
-            (child.material as THREE.MeshStandardMaterial).emissive = new THREE.Color(0x1c4a6b);
-          }
-        }
-      });
+      for (const [material, emissive] of shipMaterialEmissives) {
+        material.emissive.copy(emissive);
+      }
     }
 
     // Handle invulnerability flashing effect
@@ -1001,8 +1671,15 @@ export function startLevel1(
     // Dispose of all geometries and materials we've created
     distantStars.geometry.dispose();
     (distantStars.material as THREE.PointsMaterial).dispose();
-    brightStars.geometry.dispose();
-    (brightStars.material as THREE.PointsMaterial).dispose();
+    midStars.geometry.dispose();
+    (midStars.material as THREE.PointsMaterial).dispose();
+    starTexture?.dispose();
+    for (const sprite of nebulaSprites) {
+      (sprite.material as THREE.SpriteMaterial).dispose();
+    }
+    for (const texture of nebulaTextures) {
+      texture?.dispose();
+    }
     nebula.geometry.dispose();
     (nebula.material as THREE.MeshBasicMaterial).dispose();
     planet.geometry.dispose();
