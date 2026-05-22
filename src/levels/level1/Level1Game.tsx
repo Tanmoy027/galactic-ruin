@@ -84,9 +84,8 @@ export default function Level1Game() {
                 {[...Array(3)].map((_, i) => (
                   <div
                     key={i}
-                    className={`h-2 flex-1 rounded-full ${
-                      i < hud.weaponLevel ? 'bg-yellow-300' : 'bg-gray-700'
-                    }`}
+                    className={`h-2 flex-1 rounded-full ${i < hud.weaponLevel ? 'bg-yellow-300' : 'bg-gray-700'
+                      }`}
                   />
                 ))}
               </div>
@@ -102,11 +101,10 @@ export default function Level1Game() {
                 <span className="text-cyan-200">{Math.max(0, hud.shield)}%</span>
               </div>
               <div className="h-3 bg-gray-800 rounded-full overflow-hidden">
-                <div 
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    hud.shield > 70 ? 'bg-cyan-500' : 
-                    hud.shield > 30 ? 'bg-yellow-500' : 'bg-red-500'
-                  }`}
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${hud.shield > 70 ? 'bg-cyan-500' :
+                      hud.shield > 30 ? 'bg-yellow-500' : 'bg-red-500'
+                    }`}
                   style={{ width: `${Math.max(0, hud.shield)}%` }}
                 />
               </div>
@@ -119,11 +117,10 @@ export default function Level1Game() {
               </div>
               <div className="flex gap-1">
                 {[...Array(3)].map((_, i) => (
-                  <div 
-                    key={i} 
-                    className={`w-4 h-4 rounded-sm ${
-                      i < hud.lives ? 'bg-cyan-400' : 'bg-gray-700'
-                    }`}
+                  <div
+                    key={i}
+                    className={`w-4 h-4 rounded-sm ${i < hud.lives ? 'bg-cyan-400' : 'bg-gray-700'
+                      }`}
                   />
                 ))}
               </div>
@@ -188,7 +185,7 @@ export default function Level1Game() {
                 New Earth Located
               </p>
             </div>
-            
+
             <div className="space-y-3 py-4">
               <div className="flex justify-between items-center bg-black/30 p-3 rounded-lg">
                 <span className="text-cyan-300 uppercase tracking-widest text-sm">Final Score</span>
@@ -196,7 +193,7 @@ export default function Level1Game() {
                   {Math.floor(hud.score).toString().padStart(6, '0')}
                 </span>
               </div>
-              
+
               <div className="flex justify-between items-center bg-black/30 p-3 rounded-lg">
                 <span className="text-cyan-300 uppercase tracking-widest text-sm">Stage Time</span>
                 <span className="text-xl font-mono text-white">
@@ -204,7 +201,7 @@ export default function Level1Game() {
                 </span>
               </div>
             </div>
-            
+
             <button
               type="button"
               className="mt-4 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 px-8 py-4 text-base font-bold uppercase tracking-widest text-white transition-all hover:from-cyan-500 hover:to-blue-500 hover:shadow-lg hover:scale-105 focus:outline-none focus:ring-2 focus:ring-cyan-400 active:scale-95 shadow-lg"
@@ -230,7 +227,7 @@ export default function Level1Game() {
                 Hull Integrity Compromised
               </p>
             </div>
-            
+
             <div className="space-y-3 py-4">
               <div className="flex justify-between items-center bg-black/30 p-3 rounded-lg">
                 <span className="text-red-300 uppercase tracking-widest text-sm">Final Score</span>
@@ -239,7 +236,7 @@ export default function Level1Game() {
                 </span>
               </div>
             </div>
-            
+
             <div className="flex gap-4 justify-center">
               <button
                 type="button"
@@ -265,7 +262,7 @@ export default function Level1Game() {
                 Tactical Analysis In Progress
               </p>
             </div>
-            
+
             <button
               type="button"
               className="mt-4 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 px-8 py-4 text-base font-bold uppercase tracking-widest text-white transition-all hover:from-cyan-500 hover:to-blue-500 hover:shadow-lg hover:scale-105 focus:outline-none focus:ring-2 focus:ring-cyan-400 active:scale-95 shadow-lg"
