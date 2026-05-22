@@ -10,6 +10,11 @@ export type HudState = {
   shield: number;
   lives: number;
   score: number;
+  weaponLevel: number;
+  powerCores: number;
+  bossActive: boolean;
+  bossHealth: number;
+  bossMaxHealth: number;
   stageComplete: boolean;
   gameOver: boolean;
 };
@@ -40,6 +45,7 @@ type Bullet = {
   mesh: THREE.Object3D;
   speed: number;
   radius: number;
+  damage: number;
 };
 
 type Enemy = {
@@ -68,6 +74,7 @@ type EnemyBullet = {
   mesh: THREE.Mesh;
   velocity: THREE.Vector3;
   radius: number;
+  damage: number;
 };
 
 type Burst = {
@@ -76,10 +83,42 @@ type Burst = {
   life: number;
 };
 
+type PowerUp = {
+  mesh: THREE.Group;
+  radius: number;
+  speed: number;
+  velocityX: number;
+  velocityY: number;
+  rotationSpeed: number;
+  phase: number;
+};
+
+type FinalBoss = {
+  mesh: THREE.Group;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  fireCooldown: number;
+  entryZ: number;
+  targetZ: number;
+  arrival: number;
+  phase: number;
+};
+
+const MAX_WEAPON_LEVEL = 3;
+const FINAL_BOSS_MAX_HP = 165;
+const FINAL_BOSS_TRIGGER_Z = -12;
+
 const HUD_DEFAULT: HudState = {
   shield: 100,
   lives: 3,
   score: 0,
+  weaponLevel: 1,
+  powerCores: 0,
+  bossActive: false,
+  bossHealth: 0,
+  bossMaxHealth: FINAL_BOSS_MAX_HP,
   stageComplete: false,
   gameOver: false,
 };
@@ -94,13 +133,13 @@ export function startLevel1(
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
-  renderer.setClearColor(0x000000, 1); // Pure black space
+  renderer.setClearColor(0x030817, 1); // Deep blue-black space, not unreadable void
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.92;
+  renderer.toneMappingExposure = 1.28;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x050510, 0.0015); // Subtler fog for depth
+  scene.fog = new THREE.FogExp2(0x08142c, 0.001); // Lighter depth haze so ships stay readable
 
   const camera = new THREE.PerspectiveCamera(
     76,
@@ -110,15 +149,23 @@ export function startLevel1(
   );
   camera.position.set(0, 3.8, 11.4);
 
-  const ambient = new THREE.AmbientLight(0x223355, 0.6); // Cooler ambient light
-  const point = new THREE.PointLight(0x66aaff, 1.5, 300); // Brighter, bluer point light
+  const ambient = new THREE.AmbientLight(0x6d8ed6, 1.05); // Brighter blue fill for readable ship silhouettes
+  const point = new THREE.PointLight(0x9fd8ff, 2.6, 340);
   point.position.set(10, 15, 5);
 
   // Add a directional light for sun-like illumination
-  const sunLight = new THREE.DirectionalLight(0xffddaa, 0.8);
+  const sunLight = new THREE.DirectionalLight(0xffe0b3, 1.35);
   sunLight.position.set(5, 10, 7);
 
-  scene.add(ambient, point, sunLight);
+  const frontFill = new THREE.DirectionalLight(0x91d7ff, 1.35);
+  frontFill.position.set(0, 4, 12);
+
+  const rimLight = new THREE.DirectionalLight(0xff8848, 0.9);
+  rimLight.position.set(-9, 5, -8);
+
+  const hemisphere = new THREE.HemisphereLight(0x7ecaff, 0x171329, 0.8);
+
+  scene.add(ambient, point, sunLight, frontFill, rimLight, hemisphere);
 
   // Soft circular sprites keep the stars from reading as harsh square pixels.
   function createStarTexture() {
@@ -534,6 +581,7 @@ export function startLevel1(
   const enemyShips: Enemy[] = [];
   const enemyBullets: EnemyBullet[] = [];
   const obstacles: Obstacle[] = [];
+  const powerUps: PowerUp[] = [];
   const bursts: Burst[] = [];
 
   const keys = new Set<string>();
@@ -541,9 +589,14 @@ export function startLevel1(
   let lastHudPush = 0;
   let stageComplete = false;
   let gameOver = false;
-  let spawnTimer = 0.7;
-  let sideObstacleTimer = 2.4;
-  let enemySpawnTimer = 1.25;
+  let finalBoss: FinalBoss | null = null;
+  let finalBossSpawned = false;
+  let bossDefeated = false;
+  let bossVictoryTimer = 0;
+  let spawnTimer = 0.46;
+  let sideObstacleTimer = 1.65;
+  let enemySpawnTimer = 0.82;
+  let powerSpawnTimer = 6.8;
   let lastShot = 0;
   let invulnerable = 0;
   let paused = false;
@@ -623,6 +676,120 @@ export function startLevel1(
 
     positions.needsUpdate = true;
     geometry.computeVertexNormals();
+  }
+
+  type SpawnPowerUpOptions = {
+    position?: THREE.Vector3;
+    x?: number;
+    y?: number;
+    z?: number;
+    speed?: number;
+    velocityX?: number;
+    velocityY?: number;
+  };
+
+  function spawnPowerUp({
+    position,
+    x,
+    y,
+    z = -120,
+    speed = 6,
+    velocityX = THREE.MathUtils.randFloatSpread(0.28),
+    velocityY = THREE.MathUtils.randFloatSpread(0.22),
+  }: SpawnPowerUpOptions = {}) {
+    const powerCore = new THREE.Group();
+
+    const coreMaterial = new THREE.MeshStandardMaterial({
+      color: 0x71fff1,
+      emissive: 0x22d6ff,
+      emissiveIntensity: 1.8,
+      roughness: 0.08,
+      metalness: 0.35,
+    });
+    const ringMaterial = new THREE.MeshStandardMaterial({
+      color: 0xfff1a6,
+      emissive: 0xffb441,
+      emissiveIntensity: 1.25,
+      roughness: 0.18,
+      metalness: 0.7,
+    });
+
+    const core = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.42, 1),
+      coreMaterial,
+    );
+    powerCore.add(core);
+
+    const ringA = new THREE.Mesh(
+      new THREE.TorusGeometry(0.72, 0.055, 8, 36),
+      ringMaterial,
+    );
+    ringA.rotation.x = Math.PI / 2;
+    powerCore.add(ringA);
+
+    const ringB = ringA.clone();
+    ringB.rotation.set(Math.PI / 2, Math.PI / 2, 0);
+    powerCore.add(ringB);
+
+    const glow = new THREE.PointLight(0x6cf6ff, 2.4, 16);
+    powerCore.add(glow);
+
+    powerCore.position.copy(
+      position ??
+        new THREE.Vector3(
+          x ?? THREE.MathUtils.randFloat(-playfieldX + 2, playfieldX - 2),
+          y ?? THREE.MathUtils.randFloat(-playfieldY + 1.2, playfieldY - 1.2),
+          z,
+        ),
+    );
+
+    powerUps.push({
+      mesh: powerCore,
+      radius: 1.05,
+      speed,
+      velocityX,
+      velocityY,
+      rotationSpeed: THREE.MathUtils.randFloat(1.8, 3.1),
+      phase: Math.random() * Math.PI * 2,
+    });
+    scene.add(powerCore);
+  }
+
+  function removePowerUp(powerUp: PowerUp) {
+    scene.remove(powerUp.mesh);
+    disposeObject3D(powerUp.mesh);
+    powerUps.splice(powerUps.indexOf(powerUp), 1);
+  }
+
+  function collectPowerUp(powerUp: PowerUp) {
+    const pickupPosition = powerUp.mesh.position.clone();
+    removePowerUp(powerUp);
+
+    hud.powerCores += 1;
+    if (hud.weaponLevel < MAX_WEAPON_LEVEL) {
+      hud.weaponLevel += 1;
+      hud.score += 140;
+    } else {
+      hud.shield = Math.min(100, hud.shield + 12);
+      hud.score += 90;
+    }
+
+    spawnBurst(pickupPosition, 0x6cf6ff);
+  }
+
+  function primePowerCores() {
+    [
+      { x: -3.4, y: 1.6, z: -58 },
+      { x: 3.8, y: -1.4, z: -104 },
+      { x: 0.2, y: 2.5, z: -152 },
+    ].forEach((core) => {
+      spawnPowerUp({
+        ...core,
+        speed: 5.45,
+        velocityX: 0,
+        velocityY: 0,
+      });
+    });
   }
 
   type SpawnObstacleOptions = {
@@ -835,6 +1002,7 @@ export function startLevel1(
   }
 
   primeOpeningField();
+  primePowerCores();
 
   function spawnCrossingObstacle() {
     const entryRoll = Math.random();
@@ -900,31 +1068,34 @@ export function startLevel1(
 
   function spawnEnemyShip({
     immediate = false,
-    baseX = THREE.MathUtils.randFloat(-playfieldX + 2.4, playfieldX - 2.4),
-    baseY = THREE.MathUtils.randFloat(-playfieldY + 1.35, playfieldY - 1.35),
+    baseX = THREE.MathUtils.randFloat(-playfieldX + 4.5, playfieldX - 4.5),
+    baseY = THREE.MathUtils.randFloat(-playfieldY + 2.4, playfieldY - 2.4),
   }: SpawnEnemyOptions = {}) {
     const fighter = new THREE.Group();
 
     const hullMaterial = new THREE.MeshStandardMaterial({
-      color: 0x934329,
-      emissive: 0x351108,
-      emissiveIntensity: 0.9,
-      metalness: 0.72,
-      roughness: 0.24,
+      color: 0xe66d3b,
+      emissive: 0x7a1d0c,
+      emissiveIntensity: 1.15,
+      metalness: 0.68,
+      roughness: 0.2,
     });
     const accentMaterial = new THREE.MeshStandardMaterial({
-      color: 0xff7a3d,
-      emissive: 0xff481d,
-      emissiveIntensity: 1.05,
+      color: 0xffc15d,
+      emissive: 0xff5c1f,
+      emissiveIntensity: 1.65,
       metalness: 0.52,
-      roughness: 0.18,
+      roughness: 0.14,
     });
     const trimMaterial = new THREE.MeshStandardMaterial({
-      color: 0x230d12,
-      emissive: 0x190307,
-      emissiveIntensity: 0.45,
+      color: 0x3b1a20,
+      emissive: 0x4d0810,
+      emissiveIntensity: 0.85,
       metalness: 0.78,
       roughness: 0.3,
+    });
+    const markerMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffd58a,
     });
 
     const fuselage = new THREE.Mesh(
@@ -988,6 +1159,14 @@ export function startLevel1(
     rightBlaster.position.x = 1.4;
     fighter.add(rightBlaster);
 
+    const wingLightGeometry = new THREE.SphereGeometry(0.09, 10, 10);
+    const leftWingLight = new THREE.Mesh(wingLightGeometry, markerMaterial);
+    leftWingLight.position.set(-1.92, -0.02, 0.2);
+    fighter.add(leftWingLight);
+    const rightWingLight = leftWingLight.clone();
+    rightWingLight.position.x = 1.92;
+    fighter.add(rightWingLight);
+
     const engineGeometry = new THREE.CylinderGeometry(0.14, 0.18, 0.58, 12);
     const leftEngine = new THREE.Mesh(engineGeometry, accentMaterial);
     leftEngine.rotation.x = -Math.PI / 2;
@@ -998,23 +1177,23 @@ export function startLevel1(
     fighter.add(rightEngine);
 
     const glow = new THREE.Mesh(
-      new THREE.SphereGeometry(0.34, 14, 14),
+      new THREE.SphereGeometry(0.58, 18, 18),
       new THREE.MeshBasicMaterial({
-        color: 0xff6a42,
+        color: 0xff8b42,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.58,
       }),
     );
     glow.position.set(0, 0, -1.02);
     fighter.add(glow);
 
-    const threatLight = new THREE.PointLight(0xff6a42, 1.8, 13);
+    const threatLight = new THREE.PointLight(0xffa25c, 3.4, 22);
     threatLight.position.set(0, 0.2, 0.5);
     fighter.add(threatLight);
 
-    fighter.scale.setScalar(1.75);
+    fighter.scale.setScalar(2.1);
 
-    const targetZ = THREE.MathUtils.randFloat(-24, -15);
+    const targetZ = THREE.MathUtils.randFloat(-19, -11.5);
     const entryRoll = Math.random();
     let entryX = baseX;
     let entryY = baseY;
@@ -1047,11 +1226,11 @@ export function startLevel1(
 
     enemyShips.push({
       mesh: fighter,
-      radius: 2.05,
+      radius: 2.55,
       hp: 3,
       maxHp: 3,
       hitFlash: 0,
-      fireCooldown: THREE.MathUtils.randFloat(0.3, 0.85),
+      fireCooldown: THREE.MathUtils.randFloat(0.16, 0.58),
       entryX,
       entryY,
       entryZ,
@@ -1075,32 +1254,282 @@ export function startLevel1(
 
   primeEnemySquadron();
 
+  function clearEnemySquadron() {
+    for (let i = enemyShips.length - 1; i >= 0; i -= 1) {
+      scene.remove(enemyShips[i].mesh);
+      disposeObject3D(enemyShips[i].mesh);
+      enemyShips.splice(i, 1);
+    }
+
+    for (let i = enemyBullets.length - 1; i >= 0; i -= 1) {
+      scene.remove(enemyBullets[i].mesh);
+      disposeObject3D(enemyBullets[i].mesh);
+      enemyBullets.splice(i, 1);
+    }
+  }
+
+  function spawnFinalBoss() {
+    if (finalBossSpawned) return;
+    finalBossSpawned = true;
+    clearEnemySquadron();
+
+    const boss = new THREE.Group();
+
+    const armorMaterial = new THREE.MeshStandardMaterial({
+      color: 0x271238,
+      emissive: 0x51115f,
+      emissiveIntensity: 0.78,
+      metalness: 0.82,
+      roughness: 0.22,
+    });
+    const coreMaterial = new THREE.MeshStandardMaterial({
+      color: 0xff4c9a,
+      emissive: 0xff1f75,
+      emissiveIntensity: 1.9,
+      metalness: 0.35,
+      roughness: 0.1,
+    });
+    const trimMaterial = new THREE.MeshStandardMaterial({
+      color: 0x66f4ff,
+      emissive: 0x20bdf4,
+      emissiveIntensity: 1.3,
+      metalness: 0.62,
+      roughness: 0.16,
+    });
+    const darkMaterial = new THREE.MeshStandardMaterial({
+      color: 0x130b1d,
+      emissive: 0x210416,
+      emissiveIntensity: 0.45,
+      metalness: 0.9,
+      roughness: 0.3,
+    });
+
+    const hull = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.45, 2.25, 4.7, 22),
+      armorMaterial,
+    );
+    hull.rotation.x = -Math.PI / 2;
+    boss.add(hull);
+
+    const commandCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.95, 28, 28),
+      coreMaterial,
+    );
+    commandCore.scale.set(1.1, 0.72, 1.25);
+    commandCore.position.set(0, 0.3, 0.9);
+    boss.add(commandCore);
+
+    const crest = new THREE.Mesh(
+      new THREE.ConeGeometry(1.25, 1.8, 22),
+      trimMaterial,
+    );
+    crest.rotation.x = -Math.PI / 2;
+    crest.position.z = 2.85;
+    boss.add(crest);
+
+    const wingGeometry = new THREE.BoxGeometry(6.8, 0.18, 1.3);
+    const leftWing = new THREE.Mesh(wingGeometry, armorMaterial);
+    leftWing.position.set(-3.4, -0.12, 0.05);
+    leftWing.rotation.z = -0.18;
+    leftWing.rotation.y = 0.16;
+    boss.add(leftWing);
+    const rightWing = leftWing.clone();
+    rightWing.position.x = 3.4;
+    rightWing.rotation.z = 0.18;
+    rightWing.rotation.y = -0.16;
+    boss.add(rightWing);
+
+    const pylonGeometry = new THREE.BoxGeometry(0.32, 0.42, 2.5);
+    [-2.45, 2.45].forEach((xPosition) => {
+      const pylon = new THREE.Mesh(pylonGeometry, darkMaterial);
+      pylon.position.set(xPosition, -0.15, 1.15);
+      boss.add(pylon);
+    });
+
+    const cannonGeometry = new THREE.CylinderGeometry(0.13, 0.16, 2.2, 14);
+    [-2.6, 0, 2.6].forEach((xPosition) => {
+      const cannon = new THREE.Mesh(cannonGeometry, trimMaterial);
+      cannon.rotation.x = -Math.PI / 2;
+      cannon.position.set(xPosition, -0.35, 2.15);
+      boss.add(cannon);
+    });
+
+    const shieldRing = new THREE.Mesh(
+      new THREE.TorusGeometry(3.75, 0.055, 12, 72),
+      new THREE.MeshBasicMaterial({
+        color: 0x67f7ff,
+        transparent: true,
+        opacity: 0.34,
+      }),
+    );
+    shieldRing.rotation.x = Math.PI / 2;
+    boss.add(shieldRing);
+
+    const threatLight = new THREE.PointLight(0xff3f8a, 6.5, 52);
+    threatLight.position.set(0, 0.8, 1.8);
+    boss.add(threatLight);
+
+    boss.position.set(0, 2.7, -54);
+    scene.add(boss);
+
+    finalBoss = {
+      mesh: boss,
+      radius: 5.45,
+      hp: FINAL_BOSS_MAX_HP,
+      maxHp: FINAL_BOSS_MAX_HP,
+      hitFlash: 0,
+      fireCooldown: 1.1,
+      entryZ: -54,
+      targetZ: -9.5,
+      arrival: 0,
+      phase: Math.random() * Math.PI * 2,
+    };
+
+    hud.bossActive = true;
+    hud.bossHealth = FINAL_BOSS_MAX_HP;
+    hud.bossMaxHealth = FINAL_BOSS_MAX_HP;
+    spawnBurst(new THREE.Vector3(0, 2.7, -9.5), 0xff3f8a);
+  }
+
+  function spawnBossBullet(boss: FinalBoss, spreadX: number, spreadY: number) {
+    const bullet = new THREE.Mesh(
+      new THREE.SphereGeometry(0.22, 14, 14),
+      new THREE.MeshStandardMaterial({
+        color: 0xff3f8a,
+        emissive: 0xff1f75,
+        emissiveIntensity: 1.7,
+        roughness: 0.12,
+        metalness: 0.28,
+      }),
+    );
+
+    bullet.position.copy(boss.mesh.position);
+    bullet.position.x += spreadX * 3.2;
+    bullet.position.y += 0.15 + spreadY * 1.2;
+    bullet.position.z += 2.8;
+
+    enemyAimVector
+      .copy(ship.position)
+      .sub(bullet.position)
+      .normalize();
+    enemyAimVector.x += spreadX * 0.2;
+    enemyAimVector.y += spreadY * 0.16;
+    enemyAimVector.normalize().multiplyScalar(17.5);
+
+    scene.add(bullet);
+    enemyBullets.push({
+      mesh: bullet,
+      velocity: enemyAimVector.clone(),
+      radius: 0.26,
+      damage: 20,
+    });
+  }
+
+  function fireBossVolley(boss: FinalBoss) {
+    [
+      { x: -0.58, y: 0.13 },
+      { x: -0.28, y: 0.05 },
+      { x: 0, y: 0 },
+      { x: 0.28, y: -0.05 },
+      { x: 0.58, y: -0.13 },
+    ].forEach(({ x, y }) => spawnBossBullet(boss, x, y));
+  }
+
+  function defeatFinalBoss(boss: FinalBoss) {
+    const bossPosition = boss.mesh.position.clone();
+
+    for (let i = 0; i < 6; i += 1) {
+      spawnBurst(
+        bossPosition
+          .clone()
+          .add(new THREE.Vector3(
+            THREE.MathUtils.randFloatSpread(4.2),
+            THREE.MathUtils.randFloatSpread(2.4),
+            THREE.MathUtils.randFloatSpread(3),
+          )),
+        i % 2 === 0 ? 0xff3f8a : 0x6cf6ff,
+      );
+    }
+
+    scene.remove(boss.mesh);
+    disposeObject3D(boss.mesh);
+    finalBoss = null;
+    bossDefeated = true;
+    bossVictoryTimer = 2.3;
+    hud.bossActive = false;
+    hud.bossHealth = 0;
+    hud.score += 1500;
+
+    for (let i = enemyBullets.length - 1; i >= 0; i -= 1) {
+      scene.remove(enemyBullets[i].mesh);
+      disposeObject3D(enemyBullets[i].mesh);
+      enemyBullets.splice(i, 1);
+    }
+  }
+
+  function handleBossHit(boss: FinalBoss, damage: number) {
+    const weaponMultiplier =
+      hud.weaponLevel === 1 ? 0.25 : hud.weaponLevel === 2 ? 0.72 : 1;
+
+    boss.hp = Math.max(0, boss.hp - damage * weaponMultiplier);
+    boss.hitFlash = 0.18;
+    hud.bossHealth = Math.ceil(boss.hp);
+
+    if (boss.hp <= 0) {
+      defeatFinalBoss(boss);
+    }
+  }
+
   function spawnBullet() {
-    // Create a more detailed bullet with glow effect
-    const bulletGroup = new THREE.Group();
-
-    // Core bullet
-    const coreGeometry = new THREE.SphereGeometry(0.1, 8, 8);
-    const coreMaterial = new THREE.MeshBasicMaterial({
-      color: 0x6cf6ff,
-    });
-    const core = new THREE.Mesh(coreGeometry, coreMaterial);
-    bulletGroup.add(core);
-
-    // Glow effect
-    const glowGeometry = new THREE.SphereGeometry(0.15, 8, 8);
-    const glowMaterial = new THREE.MeshBasicMaterial({
-      color: 0x6cf6ff,
-      transparent: true,
-      opacity: 0.4,
-    });
-    const glow = new THREE.Mesh(glowGeometry, glowMaterial);
-    bulletGroup.add(glow);
-
     muzzle.getWorldPosition(muzzleWorld);
-    bulletGroup.position.copy(muzzleWorld);
-    scene.add(bulletGroup);
-    bullets.push({ mesh: bulletGroup, speed: 32, radius: 0.15 });
+
+    const loadout =
+      hud.weaponLevel === 1
+        ? [{ offsetX: 0, offsetY: 0, damage: 1, scale: 1 }]
+        : hud.weaponLevel === 2
+          ? [
+              { offsetX: -0.34, offsetY: 0.02, damage: 1, scale: 1.1 },
+              { offsetX: 0.34, offsetY: 0.02, damage: 1, scale: 1.1 },
+            ]
+          : [
+              { offsetX: -0.46, offsetY: 0.03, damage: 0.9, scale: 1.15 },
+              { offsetX: 0, offsetY: 0.12, damage: 1.35, scale: 1.35 },
+              { offsetX: 0.46, offsetY: 0.03, damage: 0.9, scale: 1.15 },
+            ];
+
+    const shotColor = hud.weaponLevel === 3 ? 0xfff1a6 : 0x6cf6ff;
+    const glowColor = hud.weaponLevel === 3 ? 0xffb441 : 0x6cf6ff;
+
+    for (const shot of loadout) {
+      const bulletGroup = new THREE.Group();
+
+      const coreGeometry = new THREE.SphereGeometry(0.1 * shot.scale, 10, 10);
+      const coreMaterial = new THREE.MeshBasicMaterial({
+        color: shotColor,
+      });
+      const core = new THREE.Mesh(coreGeometry, coreMaterial);
+      bulletGroup.add(core);
+
+      const glowGeometry = new THREE.SphereGeometry(0.17 * shot.scale, 10, 10);
+      const glowMaterial = new THREE.MeshBasicMaterial({
+        color: glowColor,
+        transparent: true,
+        opacity: hud.weaponLevel === 3 ? 0.58 : 0.42,
+      });
+      const glow = new THREE.Mesh(glowGeometry, glowMaterial);
+      bulletGroup.add(glow);
+
+      bulletGroup.position.copy(muzzleWorld);
+      bulletGroup.position.x += shot.offsetX;
+      bulletGroup.position.y += shot.offsetY;
+      scene.add(bulletGroup);
+      bullets.push({
+        mesh: bulletGroup,
+        speed: hud.weaponLevel === 3 ? 39 : hud.weaponLevel === 2 ? 35 : 32,
+        radius: 0.15 * shot.scale,
+        damage: shot.damage,
+      });
+    }
   }
 
   function spawnEnemyBullet(enemy: Enemy) {
@@ -1128,6 +1557,7 @@ export function startLevel1(
       mesh: bullet,
       velocity: enemyAimVector.clone(),
       radius: 0.18,
+      damage: 15,
     });
   }
 
@@ -1185,6 +1615,7 @@ export function startLevel1(
     }
 
     if (obstacle.hp <= 0) {
+      const dropPosition = obstacle.mesh.position.clone();
       const burstColor =
         obstacle.type === "heavy"
           ? 0xb44bff
@@ -1204,6 +1635,17 @@ export function startLevel1(
               ? 60
               : 80;
       hud.score += scoreGain;
+
+      if (
+        obstacle.type === "heavy" ||
+        obstacle.type === "ring" ||
+        (hud.weaponLevel < MAX_WEAPON_LEVEL && Math.random() < 0.12)
+      ) {
+        spawnPowerUp({
+          position: dropPosition,
+          speed: 5.75,
+        });
+      }
     }
   }
 
@@ -1212,11 +1654,19 @@ export function startLevel1(
     enemy.hitFlash = 0.18;
 
     if (enemy.hp <= 0) {
+      const dropPosition = enemy.mesh.position.clone();
       spawnBurst(enemy.mesh.position, 0xff6a42);
       scene.remove(enemy.mesh);
       disposeObject3D(enemy.mesh);
       enemyShips.splice(enemyShips.indexOf(enemy), 1);
       hud.score += 140;
+
+      if (hud.weaponLevel < MAX_WEAPON_LEVEL || Math.random() < 0.42) {
+        spawnPowerUp({
+          position: dropPosition,
+          speed: 5.35,
+        });
+      }
     }
   }
 
@@ -1257,7 +1707,7 @@ export function startLevel1(
   }
 
   function handleObstacleCollision(obstacle: Obstacle) {
-    const damaged = damagePlayer(28, obstacle.mesh.position);
+    const damaged = damagePlayer(34, obstacle.mesh.position);
     if (!damaged) {
       spawnBurst(obstacle.mesh.position, 0xff4d4d);
     }
@@ -1351,39 +1801,85 @@ export function startLevel1(
       rightPod.material.emissiveIntensity = 0.5;
     }
 
-    if ((keys.has("Space") || keys.has("KeyF")) && elapsed - lastShot > 0.2) {
+    const shotCooldown =
+      hud.weaponLevel === 3 ? 0.12 : hud.weaponLevel === 2 ? 0.16 : 0.2;
+    if ((keys.has("Space") || keys.has("KeyF")) && elapsed - lastShot > shotCooldown) {
       spawnBullet();
       lastShot = elapsed;
     }
 
-    planet.position.z += delta * 3.5;
+    if (!finalBossSpawned) {
+      planet.position.z += delta * 3.5;
+      if (planet.position.z >= FINAL_BOSS_TRIGGER_Z) {
+        planet.position.z = FINAL_BOSS_TRIGGER_Z;
+        spawnFinalBoss();
+        spawnTimer = 1.1;
+        powerSpawnTimer = Math.min(powerSpawnTimer, 2.3);
+      }
+    } else if (!bossDefeated) {
+      planet.position.z = FINAL_BOSS_TRIGGER_Z;
+    } else {
+      planet.position.z += delta * 1.8;
+    }
     planetGlow.position.copy(planet.position);
-    if (planet.position.z > -12) {
+
+    if (bossVictoryTimer > 0) {
+      bossVictoryTimer -= delta;
+      if (bossVictoryTimer <= 0) {
+        stageComplete = true;
+        hud.stageComplete = true;
+      }
+    }
+
+    if (bossDefeated && planet.position.z > -12) {
       stageComplete = true;
       hud.stageComplete = true;
     }
 
+    powerSpawnTimer -= delta;
+    if (powerSpawnTimer <= 0 && !bossDefeated) {
+      spawnPowerUp({
+        z: finalBoss ? -48 : -116,
+        speed: finalBoss ? 5.15 : 5.9,
+      });
+      powerSpawnTimer = finalBoss
+        ? THREE.MathUtils.randFloat(5.8, 7.4)
+        : THREE.MathUtils.randFloat(8.5, 12);
+    }
+
     spawnTimer -= delta;
-    const spawnInterval = Math.max(0.72, 1.34 - hud.score / 1200);
-    if (spawnTimer <= 0) {
-      spawnObstacle();
-      spawnTimer = spawnInterval;
-    }
+    if (finalBoss) {
+      if (spawnTimer <= 0) {
+        spawnObstacle({
+          forcedType: Math.random() < 0.34 ? "shard" : Math.random() < 0.18 ? "ring" : "asteroid",
+          z: -64,
+          speedMultiplier: 0.88,
+          scaleMultiplier: 0.76,
+        });
+        spawnTimer = THREE.MathUtils.randFloat(1.35, 2.05);
+      }
+    } else {
+      const spawnInterval = Math.max(0.52, 1.03 - hud.score / 1500);
+      if (spawnTimer <= 0) {
+        spawnObstacle();
+        spawnTimer = spawnInterval;
+      }
 
-    sideObstacleTimer -= delta;
-    if (sideObstacleTimer <= 0) {
-      spawnCrossingObstacle();
-      sideObstacleTimer = THREE.MathUtils.randFloat(2.45, 3.65);
-    }
+      sideObstacleTimer -= delta;
+      if (sideObstacleTimer <= 0) {
+        spawnCrossingObstacle();
+        sideObstacleTimer = THREE.MathUtils.randFloat(1.55, 2.35);
+      }
 
-    enemySpawnTimer -= delta;
-    const maxEnemyShips = hud.score > 520 ? 6 : hud.score > 180 ? 5 : 4;
-    if (enemySpawnTimer <= 0) {
-      if (enemyShips.length < maxEnemyShips) {
-        spawnEnemyShip();
-        enemySpawnTimer = THREE.MathUtils.randFloat(1.25, 2.1);
-      } else {
-        enemySpawnTimer = 0.65;
+      enemySpawnTimer -= delta;
+      const maxEnemyShips = hud.score > 620 ? 8 : hud.score > 250 ? 7 : 5;
+      if (enemySpawnTimer <= 0) {
+        if (enemyShips.length < maxEnemyShips) {
+          spawnEnemyShip();
+          enemySpawnTimer = THREE.MathUtils.randFloat(0.85, 1.45);
+        } else {
+          enemySpawnTimer = 0.45;
+        }
       }
     }
 
@@ -1411,6 +1907,55 @@ export function startLevel1(
       }
     }
 
+    for (let i = powerUps.length - 1; i >= 0; i -= 1) {
+      const powerUp = powerUps[i];
+      powerUp.mesh.position.z += powerUp.speed * delta;
+      powerUp.mesh.position.x += powerUp.velocityX * delta;
+      powerUp.mesh.position.y += powerUp.velocityY * delta;
+      powerUp.mesh.rotation.x += powerUp.rotationSpeed * delta;
+      powerUp.mesh.rotation.y -= powerUp.rotationSpeed * 0.72 * delta;
+      const pulse = 1 + Math.sin(elapsed * 5.4 + powerUp.phase) * 0.1;
+      powerUp.mesh.scale.setScalar(pulse);
+
+      if (powerUp.mesh.position.z > 14) {
+        removePowerUp(powerUp);
+        continue;
+      }
+
+      if (
+        ship.position.distanceTo(powerUp.mesh.position) <
+        shipRadius + powerUp.radius
+      ) {
+        collectPowerUp(powerUp);
+      }
+    }
+
+    if (finalBoss) {
+      const boss = finalBoss;
+      boss.arrival = Math.min(1, boss.arrival + delta * 0.34);
+      const easedArrival = THREE.MathUtils.smootherstep(boss.arrival, 0, 1);
+      boss.mesh.position.z = THREE.MathUtils.lerp(
+        boss.entryZ,
+        boss.targetZ,
+        easedArrival,
+      );
+      boss.mesh.position.x = Math.sin(elapsed * 0.52 + boss.phase) * 3.25;
+      boss.mesh.position.y = 2.7 + Math.cos(elapsed * 0.7 + boss.phase) * 1.05;
+      boss.mesh.rotation.z = Math.sin(elapsed * 0.5 + boss.phase) * 0.08;
+      boss.mesh.rotation.y = Math.sin(elapsed * 0.38 + boss.phase) * 0.04;
+
+      boss.fireCooldown -= delta;
+      if (boss.arrival > 0.62 && boss.fireCooldown <= 0) {
+        fireBossVolley(boss);
+        boss.fireCooldown = THREE.MathUtils.randFloat(0.62, 0.94);
+      }
+
+      if (boss.hitFlash > 0) {
+        boss.hitFlash -= delta;
+        boss.mesh.scale.setScalar(boss.hitFlash > 0 ? 1.04 : 1);
+      }
+    }
+
     for (const enemy of enemyShips) {
       enemy.arrival = Math.min(1, enemy.arrival + delta * enemy.approachSpeed);
       const easedArrival = THREE.MathUtils.smootherstep(enemy.arrival, 0, 1);
@@ -1435,7 +1980,7 @@ export function startLevel1(
         enemy.fireCooldown <= 0
       ) {
         spawnEnemyBullet(enemy);
-        enemy.fireCooldown = THREE.MathUtils.randFloat(0.95, 1.55);
+        enemy.fireCooldown = THREE.MathUtils.randFloat(0.72, 1.14);
       }
 
       if (enemy.hitFlash > 0) {
@@ -1493,6 +2038,21 @@ export function startLevel1(
       }
 
       let bulletConsumed = false;
+
+      if (
+        finalBoss &&
+        finalBoss.arrival > 0.42 &&
+        bulletPosition.distanceTo(finalBoss.mesh.position) <
+          bullet.radius + finalBoss.radius
+      ) {
+        scene.remove(bullet.mesh);
+        disposeObject3D(bullet.mesh);
+        bullets.splice(i, 1);
+        handleBossHit(finalBoss, bullet.damage);
+        bulletConsumed = true;
+      }
+
+      if (bulletConsumed) continue;
 
       for (let j = enemyShips.length - 1; j >= 0; j -= 1) {
         const enemy = enemyShips[j];
@@ -1556,7 +2116,7 @@ export function startLevel1(
         ship.position.distanceTo(enemy.mesh.position) <
         shipRadius + enemy.radius
       ) {
-        const damaged = damagePlayer(34, enemy.mesh.position);
+        const damaged = damagePlayer(42, enemy.mesh.position);
         if (!damaged) {
           spawnBurst(enemy.mesh.position, 0xff6a42);
         }
@@ -1586,7 +2146,7 @@ export function startLevel1(
         ship.position.distanceTo(bulletPosition) <
         shipRadius + enemyBullet.radius
       ) {
-        const damaged = damagePlayer(12, bulletPosition);
+        const damaged = damagePlayer(enemyBullet.damage, bulletPosition);
         if (!damaged) {
           spawnBurst(bulletPosition, 0xff6a42);
         }

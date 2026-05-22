@@ -7,6 +7,11 @@ const INITIAL_HUD: HudState = {
   shield: 100,
   lives: 3,
   score: 0,
+  weaponLevel: 1,
+  powerCores: 0,
+  bossActive: false,
+  bossHealth: 0,
+  bossMaxHealth: 165,
   stageComplete: false,
   gameOver: false,
 };
@@ -16,6 +21,16 @@ export default function Level1Game() {
   const [hud, setHud] = useState<HudState>(INITIAL_HUD);
   const [paused, setPaused] = useState(false);
   const controllerRef = useRef<ReturnType<typeof startLevel1> | null>(null);
+  const weaponName =
+    hud.weaponLevel === 3
+      ? "Nova Cannon"
+      : hud.weaponLevel === 2
+        ? "Twin Pulse"
+        : "Pulse Mk I";
+  const bossHealthPercent =
+    hud.bossMaxHealth > 0
+      ? Math.max(0, (hud.bossHealth / hud.bossMaxHealth) * 100)
+      : 0;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -56,6 +71,30 @@ export default function Level1Game() {
           </div>
 
           <div className="flex flex-col sm:flex-row gap-4">
+            {/* Weapon Status */}
+            <div className="bg-black/30 backdrop-blur-sm rounded-xl p-3 border border-yellow-400/25 shadow-lg min-w-[190px]">
+              <div className="flex justify-between text-xs mb-1">
+                <span className="uppercase tracking-widest text-yellow-200">Weapon</span>
+                <span className="text-yellow-100">Lv {hud.weaponLevel}</span>
+              </div>
+              <p className="text-sm font-bold uppercase tracking-wider text-white">
+                {weaponName}
+              </p>
+              <div className="mt-2 flex gap-1">
+                {[...Array(3)].map((_, i) => (
+                  <div
+                    key={i}
+                    className={`h-2 flex-1 rounded-full ${
+                      i < hud.weaponLevel ? 'bg-yellow-300' : 'bg-gray-700'
+                    }`}
+                  />
+                ))}
+              </div>
+              <p className="mt-1 text-[10px] uppercase tracking-widest text-yellow-100/70">
+                Cores {hud.powerCores}
+              </p>
+            </div>
+
             {/* Shield Bar */}
             <div className="bg-black/30 backdrop-blur-sm rounded-xl p-3 border border-cyan-500/20 shadow-lg min-w-[200px]">
               <div className="flex justify-between text-xs mb-1">
@@ -102,10 +141,27 @@ export default function Level1Game() {
                 controllerRef.current?.setPaused(nextPaused);
               }}
             >
-              {paused ? "▶ RESUME" : "❘ ❘ PAUSE"}
+              {paused ? "RESUME" : "PAUSE"}
             </button>
           </div>
         </div>
+
+        {hud.bossActive && (
+          <div className="absolute top-4 left-1/2 w-[92%] max-w-3xl -translate-x-1/2 bg-black/35 backdrop-blur-sm rounded-xl p-3 border border-pink-400/35 shadow-lg">
+            <div className="flex items-center justify-between gap-4 text-xs uppercase tracking-widest">
+              <span className="text-pink-200">Final Boss</span>
+              <span className="text-white/80">
+                {Math.max(0, Math.ceil(hud.bossHealth))}/{hud.bossMaxHealth}
+              </span>
+            </div>
+            <div className="mt-2 h-4 overflow-hidden rounded-full bg-gray-900">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-pink-500 via-red-400 to-yellow-300 transition-all duration-200"
+                style={{ width: `${bossHealthPercent}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* Bottom Info Panel */}
         <div className="bg-black/30 backdrop-blur-sm rounded-xl p-3 border border-cyan-500/20 shadow-lg self-center">
