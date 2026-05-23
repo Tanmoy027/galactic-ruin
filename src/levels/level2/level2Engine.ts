@@ -24,6 +24,11 @@ export type HudState = {
   boostWarning: boolean;
   boostActive: boolean;
   boostTime: number;
+  suckWarning: boolean;
+  suckTime: number;
+  blackHoleActive: boolean;
+  blackHoleTimer: number;
+  blackHoleSurviveTimer: number;
 };
 
 export type Level2Handle = {
@@ -123,7 +128,7 @@ const BOOSTER_STORAGE_KEY = "galacticRuinBoosters";
 const BOOSTER_COLLECTED_KEY = "galacticRuinBoostersCollected";
 const BLACK_HOLE_PULL_DURATION = 15;
 const BLACK_HOLE_SURVIVE_DURATION = 16;
-const BLACK_HOLE_SUCK_DURATION = 5;
+const BLACK_HOLE_SUCK_DURATION = 2;
 const BOOST_DURATION = 3;
 const BOOST_SPEED_MULTIPLIER = 1.4;
 const BOOST_THRUST = 6;
@@ -156,6 +161,11 @@ const HUD_DEFAULT: HudState = {
   boostWarning: false,
   boostActive: false,
   boostTime: 0,
+  suckWarning: false,
+  suckTime: 0,
+  blackHoleActive: false,
+  blackHoleTimer: 0,
+  blackHoleSurviveTimer: 0,
 };
 
 export function startLevel2(
@@ -1452,6 +1462,7 @@ export function startLevel2(
     }
 
     let gravityDrag = 1;
+    let distanceToBlackHole = 999;
 
     if (blackHoleActive && blackHole) {
       blackHoleTimer += delta;
@@ -1460,7 +1471,10 @@ export function startLevel2(
       }
       const dx = ship.position.x - blackHole.position.x;
       const dy = ship.position.y - blackHole.position.y;
-      const distance = Math.hypot(dx, dy);
+      const dz = ship.position.z - blackHole.position.z;
+      const distance = Math.hypot(dx, dy, dz);
+      distanceToBlackHole = distance;
+
       const inBoostRange = distance <= BLACK_HOLE_PULL_RADIUS + 6;
       if (blackHolePullTimer > 0) {
         blackHolePullTimer = Math.max(0, blackHolePullTimer - delta);
@@ -1478,11 +1492,16 @@ export function startLevel2(
 
       if (pullFactor > 0) {
         gravityDrag = 1 - pullFactor * BLACK_HOLE_MAX_DRAG;
-        const pullStrength =
+        let pullStrength =
           (BLACK_HOLE_PULL_STRENGTH + blackHoleTimer * BLACK_HOLE_PULL_RAMP) *
           pullFactor;
+
+        if (boostActive) {
+          pullStrength *= 0.1; // Reduce pull strength by 90% when boost is active!
+          gravityDrag = 1.0;  // Restore normal drag/movement speed
+        }
+
         tempVector.subVectors(blackHole.position, ship.position);
-        tempVector.z = 0;
         if (tempVector.lengthSq() > 0.0001) {
           tempVector.normalize();
           ship.position.addScaledVector(tempVector, pullStrength * delta);
@@ -1494,18 +1513,24 @@ export function startLevel2(
       }
       boostRangeActive = pullActive && inBoostRange;
 
-      if (
-        distance < BLACK_HOLE_ESCAPE_DISTANCE &&
-        hud.boostersCollected >= BOOSTERS_REQUIRED_TO_WIN
-      ) {
+      // Win condition: Survive the black hole pull for 16 seconds
+      blackHoleSurviveTimer += delta;
+      if (blackHoleSurviveTimer >= BLACK_HOLE_SURVIVE_DURATION) {
         stageComplete = true;
         hud.stageComplete = true;
         blackHoleActive = false;
       }
 
+      // Suck timer logic: instead of instant death, the black hole must suck the player for 5 seconds total.
       if (distance < BLACK_HOLE_DEATH_DISTANCE) {
-        gameOver = true;
-        hud.gameOver = true;
+        blackHoleSuckTimer += delta;
+        if (blackHoleSuckTimer >= BLACK_HOLE_SUCK_DURATION) {
+          gameOver = true;
+          hud.gameOver = true;
+        }
+      } else {
+        // Recover suck timer if player boosts/escapes to safety
+        blackHoleSuckTimer = Math.max(0, blackHoleSuckTimer - delta * 2);
       }
     } else {
       boostRangeActive = false;
@@ -1515,7 +1540,7 @@ export function startLevel2(
       gravityDrag = Math.min(1, gravityDrag + 0.35);
     }
 
-    hud.boostWarning = boostWarningTimer > 0;
+    hud.boostWarning = boostWarningTimer > 0 || (blackHoleActive && distanceToBlackHole < BLACK_HOLE_DEATH_DISTANCE);
 
     if (now - lastHudPush > 0.05) {
       onHudUpdate({ ...hud });
@@ -1524,7 +1549,6 @@ export function startLevel2(
 
     // Ship movement
     const baseMoveSpeed = 12 * gravityDrag;
-    const boostActive = boostTime > 0;
     const moveSpeed = boostActive
       ? baseMoveSpeed * BOOST_SPEED_MULTIPLIER
       : baseMoveSpeed;
@@ -1568,7 +1592,6 @@ export function startLevel2(
 
       if (blackHoleActive && blackHole) {
         tempVector.subVectors(ship.position, blackHole.position);
-        tempVector.z = 0;
         if (tempVector.lengthSq() > 0.0001) {
           tempVector.normalize();
           ship.position.addScaledVector(tempVector, BOOST_THRUST * 0.6 * delta);
@@ -1614,12 +1637,12 @@ export function startLevel2(
     // Update ship material emissives for hit flash
     if (flashEffect > 0) {
       const intensity = 1 + flashEffect * 2;
-      shipMaterialEmissives.forEach((mat) => {
+      shipMaterialEmissives.forEach((emissive, mat) => {
         mat.emissiveIntensity = intensity;
       });
       flashEffect -= delta * 4;
     } else {
-      shipMaterialEmissives.forEach((mat) => {
+      shipMaterialEmissives.forEach((emissive, mat) => {
         mat.emissiveIntensity = 1;
       });
     }
@@ -2170,6 +2193,11 @@ export function startLevel2(
     hud.dashCooldown = Math.max(0, dashCooldown);
     hud.dashReady = dashCooldown <= 0;
     hud.gravityActive = gravityActive;
+    hud.suckWarning = blackHoleActive && blackHoleSuckTimer > 0;
+    hud.suckTime = blackHoleSuckTimer;
+    hud.blackHoleActive = blackHoleActive;
+    hud.blackHoleTimer = blackHoleTimer;
+    hud.blackHoleSurviveTimer = blackHoleSurviveTimer;
     onHudUpdate({ ...hud, stageComplete, gameOver });
   }
 
@@ -2181,9 +2209,7 @@ export function startLevel2(
       return;
     }
     if (event.code === "Space") {
-      if (blackHoleActive) {
-        boostQueued = true;
-      }
+      boostQueued = true;
       return;
     }
     keys.add(event.code);

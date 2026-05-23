@@ -15,6 +15,8 @@ export type HudState = {
   bossMaxHealth: number;
   stageComplete: boolean;
   gameOver: boolean;
+  boostActive: boolean;
+  boostTime: number;
 };
 
 export type Level1Handle = {
@@ -113,6 +115,10 @@ const BOOSTERS_TOTAL_AVAILABLE = 8;
 const BOOSTER_STORAGE_KEY = "galacticRuinBoosters";
 const BOOSTER_COLLECTED_KEY = "galacticRuinBoostersCollected";
 
+const BOOST_DURATION = 3;
+const BOOST_SPEED_MULTIPLIER = 1.4;
+const BOOST_THRUST = 6;
+
 const HUD_DEFAULT: HudState = {
   shield: 100,
   lives: 3,
@@ -126,6 +132,8 @@ const HUD_DEFAULT: HudState = {
   bossMaxHealth: FINAL_BOSS_MAX_HP,
   stageComplete: false,
   gameOver: false,
+  boostActive: false,
+  boostTime: 0,
 };
 
 export function startLevel1(
@@ -492,6 +500,10 @@ export function startLevel1(
   let invulnerable = 0;
   let paused = false;
   let flashEffect = 0; // For ship hit flash effect
+  let boostTime = 0;
+  let boostQueued = false;
+  const boostDirection = new THREE.Vector2();
+  const lastMoveDir = new THREE.Vector2(0, 1);
 
   const shipRadius = 1.1;
   const playfieldX = 12.5;
@@ -1653,10 +1665,18 @@ export function startLevel1(
   function updateHud(time: number) {
     if (time - lastHudPush < 0.1) return;
     lastHudPush = time;
+    hud.boostActive = boostTime > 0;
+    hud.boostTime = boostTime;
     onHudUpdate({ ...hud, stageComplete, gameOver });
   }
 
   function onKeyDown(event: KeyboardEvent) {
+    if (event.repeat) return;
+    if (paused || stageComplete || gameOver) return;
+    if (event.code === "Space") {
+      boostQueued = true;
+      return;
+    }
     keys.add(event.code);
   }
 
@@ -1707,24 +1727,57 @@ export function startLevel1(
       starTwinkleTime = 0;
     }
 
-    const moveSpeed = 8.6;
+    if (boostTime > 0) {
+      boostTime = Math.max(0, boostTime - delta);
+    }
+
+    if (boostQueued) {
+      boostQueued = false;
+      if (hud.boosters > 0) {
+        hud.boosters -= 1;
+        writeStoredBoosters(hud.boosters, hud.boostersCollected);
+        boostTime = Math.min(
+          BOOST_DURATION * BOOSTERS_TOTAL_AVAILABLE,
+          boostTime + BOOST_DURATION,
+        );
+      }
+    }
+
+    const boostActive = boostTime > 0;
+    const baseMoveSpeed = 8.6;
+    const moveSpeed = boostActive ? baseMoveSpeed * BOOST_SPEED_MULTIPLIER : baseMoveSpeed;
     let isMoving = false;
+    const move = new THREE.Vector2();
 
     if (keys.has("KeyA") || keys.has("ArrowLeft")) {
-      ship.position.x -= moveSpeed * delta;
+      move.x -= 1;
       isMoving = true;
     }
     if (keys.has("KeyD") || keys.has("ArrowRight")) {
-      ship.position.x += moveSpeed * delta;
+      move.x += 1;
       isMoving = true;
     }
     if (keys.has("KeyW") || keys.has("ArrowUp")) {
-      ship.position.y += moveSpeed * delta;
+      move.y += 1;
       isMoving = true;
     }
     if (keys.has("KeyS") || keys.has("ArrowDown")) {
-      ship.position.y -= moveSpeed * delta;
+      move.y -= 1;
       isMoving = true;
+    }
+
+    if (move.length() > 0.01) {
+      move.normalize();
+      lastMoveDir.copy(move);
+    }
+
+    ship.position.x += move.x * moveSpeed * delta;
+    ship.position.y += move.y * moveSpeed * delta;
+
+    if (boostActive) {
+      const bDir = move.length() > 0.01 ? move : lastMoveDir;
+      ship.position.x += bDir.x * BOOST_THRUST * delta;
+      ship.position.y += bDir.y * BOOST_THRUST * delta;
     }
 
     ship.position.x = THREE.MathUtils.clamp(ship.position.x, -playfieldX, playfieldX);
@@ -1740,9 +1793,19 @@ export function startLevel1(
       rightPod.material.emissiveIntensity = 0.5;
     }
 
+    let enginePower = isMoving ? 1.0 : 0.5;
+    if (boostActive) {
+      enginePower = Math.max(enginePower, 1.35);
+    }
+    trailMaterial.uniforms.uPower.value = THREE.MathUtils.lerp(
+      trailMaterial.uniforms.uPower.value,
+      enginePower,
+      delta * 10,
+    );
+
     const shotCooldown =
       hud.weaponLevel === 3 ? 0.12 : hud.weaponLevel === 2 ? 0.16 : 0.2;
-    if ((keys.has("Space") || keys.has("KeyF")) && elapsed - lastShot > shotCooldown) {
+    if ((keys.has("KeyF") || keys.has("KeyJ")) && elapsed - lastShot > shotCooldown) {
       spawnBullet();
       lastShot = elapsed;
     }

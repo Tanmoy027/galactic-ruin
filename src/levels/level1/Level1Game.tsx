@@ -16,6 +16,8 @@ const INITIAL_HUD: HudState = {
   bossMaxHealth: 165,
   stageComplete: false,
   gameOver: false,
+  boostActive: false,
+  boostTime: 0,
 };
 
 export default function Level1Game() {
@@ -139,6 +141,11 @@ export default function Level1Game() {
                   Collected {hud.boostersCollected}/6
                 </span>
               </div>
+              {hud.boostActive && (
+                <div className="mt-2 text-[10px] uppercase tracking-widest text-orange-100/90">
+                  Boost Active {hud.boostTime.toFixed(1)}s
+                </div>
+              )}
             </div>
           </div>
 
@@ -175,17 +182,7 @@ export default function Level1Game() {
           </div>
         )}
 
-        {/* Bottom Info Panel */}
-        <div className="bg-black/30 backdrop-blur-sm rounded-xl p-3 border border-cyan-500/20 shadow-lg self-center">
-          <div className="flex flex-wrap justify-center gap-4 text-xs uppercase tracking-widest">
-            <span className="text-cyan-300">Controls:</span>
-            <span className="text-white/80">WASD / Arrows</span>
-            <span className="text-cyan-300">to move</span>
-            <span className="text-white/80 mx-2">|</span>
-            <span className="text-white/80">SPACE / F</span>
-            <span className="text-cyan-300">to fire</span>
-          </div>
-        </div>
+
       </div>
 
       {hud.stageComplete && (

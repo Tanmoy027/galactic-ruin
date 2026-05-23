@@ -25,6 +25,11 @@ const INITIAL_HUD: HudState = {
   boostWarning: false,
   boostActive: false,
   boostTime: 0,
+  suckWarning: false,
+  suckTime: 0,
+  blackHoleActive: false,
+  blackHoleTimer: 0,
+  blackHoleSurviveTimer: 0,
 };
 
 export type Level2Handle = {
@@ -90,8 +95,33 @@ export default function Level2Game() {
         )}
 
         {hud.boostWarning && (
-          <div className="absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-full border border-orange-300/70 bg-black/60 px-4 py-2 text-xs font-semibold uppercase tracking-[0.35em] text-orange-200 shadow-[0_0_24px_rgba(255,150,80,0.45)]">
-            Boost Now - Tap Space
+          <div className={`absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.35em] shadow-[0_0_24px_rgba(255,150,80,0.45)] bg-black/60 ${
+            hud.suckWarning
+              ? "border-red-500/80 text-red-200 shadow-[0_0_24px_rgba(239,68,68,0.55)]"
+              : "border-orange-300/70 text-orange-200"
+          }`}>
+            {hud.suckWarning
+              ? `Danger: Sucked In! Boost Away! (${Math.max(0, 5 - hud.suckTime).toFixed(1)}s)`
+              : "Boost Now - Tap Space"}
+          </div>
+        )}
+
+        {hud.blackHoleActive && (
+          <div className="absolute left-1/2 top-28 z-20 -translate-x-1/2 bg-black/40 backdrop-blur-sm rounded-xl p-3 border border-pink-500/30 shadow-lg flex gap-6 text-xs text-white pointer-events-auto">
+            <div className="flex flex-col items-center">
+              <span className="text-[10px] uppercase tracking-widest text-pink-300">Stay Time</span>
+              <span className="text-sm font-bold text-white">{hud.blackHoleTimer.toFixed(1)}s</span>
+            </div>
+            <div className="w-[1px] bg-pink-500/20 self-stretch"></div>
+            <div className="flex flex-col items-center">
+              <span className="text-[10px] uppercase tracking-widest text-pink-300">Remaining</span>
+              <span className="text-sm font-bold text-white">{Math.max(0, 16 - hud.blackHoleSurviveTimer).toFixed(1)}s</span>
+            </div>
+            <div className="w-[1px] bg-pink-500/20 self-stretch"></div>
+            <div className="flex flex-col items-center">
+              <span className="text-[10px] uppercase tracking-widest text-orange-300">Boost Active</span>
+              <span className="text-sm font-bold text-orange-400">{hud.boostTime.toFixed(1)}s</span>
+            </div>
           </div>
         )}
 
@@ -239,23 +269,7 @@ export default function Level2Game() {
           </div>
         )}
 
-        {/* Bottom Info Panel */}
-        <div className="bg-black/30 backdrop-blur-sm rounded-xl p-3 border border-cyan-500/20 shadow-lg self-center">
-          <div className="flex flex-wrap justify-center gap-4 text-xs uppercase tracking-widest">
-            <span className="text-cyan-300">Controls:</span>
-            <span className="text-white/80">WASD / Arrows</span>
-            <span className="text-cyan-300">to move</span>
-            <span className="text-white/80 mx-2">|</span>
-            <span className="text-white/80">F</span>
-            <span className="text-cyan-300">to fire</span>
-            <span className="text-white/80 mx-2">|</span>
-            <span className="text-white/80">SPACE</span>
-            <span className="text-cyan-300">to boost</span>
-            <span className="text-white/80 mx-2">|</span>
-            <span className="text-white/80">SHIFT</span>
-            <span className="text-cyan-300">to dash</span>
-          </div>
-        </div>
+
       </div>
 
       {hud.stageComplete && (
