@@ -1,10 +1,6 @@
 import * as THREE from "three";
-import {
-  engineTrailFragment,
-  engineTrailVertex,
-  planetGlowFragment,
-  planetGlowVertex,
-} from "./shaders";
+import { planetGlowFragment, planetGlowVertex } from "./shaders";
+import { createPlayerShip } from "@/lib/webgl/spaceShip";
 
 export type HudState = {
   shield: number;
@@ -345,167 +341,17 @@ export function startLevel1(
   const nebula = new THREE.Mesh(nebulaGeometry, nebulaMaterial);
   scene.add(nebula);
 
-  const ship = new THREE.Group();
-  ship.position.set(0, 0, 0);
-
-  // Player ship: a broader interceptor silhouette, not a toy jet.
-  const shipBodyMaterial = new THREE.MeshStandardMaterial({
-    color: 0x8da2b8,
-    metalness: 0.78,
-    roughness: 0.24,
-    envMapIntensity: 0.65,
-  });
-
-  const shipAccentMaterial = new THREE.MeshStandardMaterial({
-    color: 0x2f7ea4,
-    metalness: 0.82,
-    roughness: 0.18,
-    emissive: 0x12364e,
-    emissiveIntensity: 0.55,
-  });
-
-  const shipDarkMaterial = new THREE.MeshStandardMaterial({
-    color: 0x18232f,
-    metalness: 0.72,
-    roughness: 0.34,
-  });
-
-  const fuselageMain = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.56, 2.25, 18, 1, false),
-    shipBodyMaterial,
-  );
-  fuselageMain.rotation.x = Math.PI / 2;
-  ship.add(fuselageMain);
-
-  // Cockpit section
-  const fuselageFront = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.24, 0.32, 0.7, 18, 1, false),
-    shipBodyMaterial,
-  );
-  fuselageFront.rotation.x = Math.PI / 2;
-  fuselageFront.position.z = -1.35;
-  ship.add(fuselageFront);
-
-  const nose = new THREE.Mesh(
-    new THREE.ConeGeometry(0.3, 1.45, 18),
-    shipAccentMaterial,
-  );
-  nose.rotation.x = Math.PI / 2;
-  nose.position.z = -1.95;
-  ship.add(nose);
-
-  const cockpit = new THREE.Mesh(
-    new THREE.SphereGeometry(0.34, 18, 18),
-    new THREE.MeshStandardMaterial({
-      color: 0x7be7ff,
-      emissive: 0x3ab5ff,
-      emissiveIntensity: 0.7,
-      transparent: true,
-      opacity: 0.85,
-      roughness: 0.1,
-      metalness: 0.9,
-    }),
-  );
-  cockpit.scale.set(0.82, 0.58, 1.05);
-  cockpit.position.set(0, 0.28, -0.48);
-  ship.add(cockpit);
-
-  const dorsalSpine = new THREE.Mesh(
-    new THREE.BoxGeometry(0.18, 0.18, 1.38),
-    shipAccentMaterial,
-  );
-  dorsalSpine.position.set(0, 0.18, 0.35);
-  ship.add(dorsalSpine);
-
-  const wingGeometry = new THREE.BoxGeometry(2.3, 0.08, 0.95);
-  const leftWing = new THREE.Mesh(wingGeometry, shipBodyMaterial);
-  leftWing.position.set(-1.18, -0.08, 0.18);
-  leftWing.rotation.z = 0.18;
-  leftWing.rotation.y = -0.22;
-  ship.add(leftWing);
-  const rightWing = leftWing.clone();
-  rightWing.position.x = 1.18;
-  rightWing.rotation.z = -0.18;
-  rightWing.rotation.y = 0.22;
-  ship.add(rightWing);
-
-  const tailFinGeometry = new THREE.BoxGeometry(0.1, 0.62, 0.82);
-  const leftTailFin = new THREE.Mesh(tailFinGeometry, shipAccentMaterial);
-  leftTailFin.position.set(-0.52, 0.3, 0.95);
-  leftTailFin.rotation.z = 0.24;
-  ship.add(leftTailFin);
-  const rightTailFin = leftTailFin.clone();
-  rightTailFin.position.x = 0.52;
-  rightTailFin.rotation.z = -0.24;
-  ship.add(rightTailFin);
-
-  const cannonGeometry = new THREE.CylinderGeometry(0.05, 0.05, 1.2, 10);
-  const leftCannon = new THREE.Mesh(cannonGeometry, shipDarkMaterial);
-  leftCannon.rotation.x = Math.PI / 2;
-  leftCannon.position.set(-1.62, -0.08, -0.42);
-  ship.add(leftCannon);
-  const rightCannon = leftCannon.clone();
-  rightCannon.position.x = 1.62;
-  ship.add(rightCannon);
-
-  const enginePodGeometry = new THREE.CylinderGeometry(0.22, 0.3, 1.08, 14);
-  const leftPod = new THREE.Mesh(enginePodGeometry, shipAccentMaterial);
-  leftPod.rotation.x = Math.PI / 2;
-  leftPod.position.set(-0.72, -0.22, 1.08);
-  ship.add(leftPod);
-  const rightPod = leftPod.clone();
-  rightPod.position.x = 0.72;
-  ship.add(rightPod);
-
-  const intakeGeometry = new THREE.CylinderGeometry(0.2, 0.2, 0.12, 12);
-  const leftIntake = new THREE.Mesh(intakeGeometry, shipDarkMaterial);
-  leftIntake.rotation.x = Math.PI / 2;
-  leftIntake.position.set(-0.72, -0.22, 0.48);
-  ship.add(leftIntake);
-  const rightIntake = leftIntake.clone();
-  rightIntake.position.x = 0.72;
-  ship.add(rightIntake);
-
-  const grillGeometry = new THREE.CylinderGeometry(0.17, 0.17, 0.12, 10);
-  const leftGrill = new THREE.Mesh(grillGeometry, new THREE.MeshStandardMaterial({
-    color: 0x112233,
-    metalness: 0.9,
-    roughness: 0.3,
-  }));
-  leftGrill.rotation.x = Math.PI / 2;
-  leftGrill.position.set(-0.72, -0.22, 1.62);
-  ship.add(leftGrill);
-  const rightGrill = leftGrill.clone();
-  rightGrill.position.x = 0.72;
-  ship.add(rightGrill);
-
-  const muzzle = new THREE.Object3D();
-  muzzle.position.set(0, 0, -2.3);
-  ship.add(muzzle);
-
-  const shipMaterialEmissives = new Map<THREE.MeshStandardMaterial, THREE.Color>();
-  ship.traverse((child) => {
-    if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
-      shipMaterialEmissives.set(child.material, child.material.emissive.clone());
-    }
-  });
+  const {
+    ship,
+    muzzle,
+    trailMaterial,
+    leftPod,
+    rightPod,
+    cockpitMaterial,
+    shipMaterialEmissives,
+  } = createPlayerShip();
 
   scene.add(ship);
-
-  const trailMaterial = new THREE.ShaderMaterial({
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    uniforms: {
-      uTime: { value: 0 },
-    },
-    vertexShader: engineTrailVertex,
-    fragmentShader: engineTrailFragment,
-  });
-  const trail = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 2.6), trailMaterial);
-  trail.position.set(0, -0.1, 1.1);
-  trail.rotation.x = Math.PI / 2;
-  ship.add(trail);
 
   // Create a more realistic planet with cloud layers
   const planetGeometry = new THREE.SphereGeometry(10, 128, 128);
@@ -736,11 +582,11 @@ export function startLevel1(
 
     powerCore.position.copy(
       position ??
-        new THREE.Vector3(
-          x ?? THREE.MathUtils.randFloat(-playfieldX + 2, playfieldX - 2),
-          y ?? THREE.MathUtils.randFloat(-playfieldY + 1.2, playfieldY - 1.2),
-          z,
-        ),
+      new THREE.Vector3(
+        x ?? THREE.MathUtils.randFloat(-playfieldX + 2, playfieldX - 2),
+        y ?? THREE.MathUtils.randFloat(-playfieldY + 1.2, playfieldY - 1.2),
+        z,
+      ),
     );
 
     powerUps.push({
@@ -1488,14 +1334,14 @@ export function startLevel1(
         ? [{ offsetX: 0, offsetY: 0, damage: 1, scale: 1 }]
         : hud.weaponLevel === 2
           ? [
-              { offsetX: -0.34, offsetY: 0.02, damage: 1, scale: 1.1 },
-              { offsetX: 0.34, offsetY: 0.02, damage: 1, scale: 1.1 },
-            ]
+            { offsetX: -0.34, offsetY: 0.02, damage: 1, scale: 1.1 },
+            { offsetX: 0.34, offsetY: 0.02, damage: 1, scale: 1.1 },
+          ]
           : [
-              { offsetX: -0.46, offsetY: 0.03, damage: 0.9, scale: 1.15 },
-              { offsetX: 0, offsetY: 0.12, damage: 1.35, scale: 1.35 },
-              { offsetX: 0.46, offsetY: 0.03, damage: 0.9, scale: 1.15 },
-            ];
+            { offsetX: -0.46, offsetY: 0.03, damage: 0.9, scale: 1.15 },
+            { offsetX: 0, offsetY: 0.12, damage: 1.35, scale: 1.35 },
+            { offsetX: 0.46, offsetY: 0.03, damage: 0.9, scale: 1.15 },
+          ];
 
     const shotColor = hud.weaponLevel === 3 ? 0xfff1a6 : 0x6cf6ff;
     const glowColor = hud.weaponLevel === 3 ? 0xffb441 : 0x6cf6ff;
@@ -1967,7 +1813,7 @@ export function startLevel1(
       enemy.mesh.position.x =
         THREE.MathUtils.lerp(enemy.entryX, enemy.baseX, easedArrival) +
         Math.sin(elapsed * enemy.strafeSpeed + enemy.phase) *
-          enemy.strafeAmplitude;
+        enemy.strafeAmplitude;
       enemy.mesh.position.y =
         THREE.MathUtils.lerp(enemy.entryY, enemy.baseY, easedArrival) +
         Math.cos(elapsed * enemy.bobSpeed + enemy.phase) * enemy.bobAmplitude;
@@ -2043,7 +1889,7 @@ export function startLevel1(
         finalBoss &&
         finalBoss.arrival > 0.42 &&
         bulletPosition.distanceTo(finalBoss.mesh.position) <
-          bullet.radius + finalBoss.radius
+        bullet.radius + finalBoss.radius
       ) {
         scene.remove(bullet.mesh);
         disposeObject3D(bullet.mesh);
@@ -2187,7 +2033,6 @@ export function startLevel1(
     hud.score += delta * 10;
 
     // Pulsing cockpit effect
-    const cockpitMaterial = cockpit.material as THREE.MeshStandardMaterial;
     const pulse = Math.sin(elapsed * 3) * 0.2 + 0.8;
     cockpitMaterial.emissiveIntensity = 0.7 * pulse;
     cockpitMaterial.opacity = 0.85 + 0.1 * pulse;
