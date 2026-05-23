@@ -1,51 +1,65 @@
-# Galactic Ruin
+# Galactic Ruin 🚀
 
-### Computer Graphics Lab Project
-**Presentation Date:** 24th May 2026  
-**Course:** Computer Graphics Lab (7th Semester)
+[![Live Demo](https://img.shields.io/badge/demo-live%20link-brightgreen?style=for-the-badge)](https://galactic-ruin.vercel.app/)
 
----
+**Galactic Ruin** is an interactive, high-fidelity 3D WebGL space survival shooter built using **Three.js** and **Next.js**. The project was developed as a Computer Graphics Lab project and features procedural texturing, real-time lighting, advanced shader effects, and dynamic physics simulations.
 
-## 1. Project Title
-**Galactic Ruin** — An Interactive 3D WebGL Space Survival Shooter.
-
-## 2. Project Objective
-The primary objective of this project is to design and develop an interactive, high-fidelity 3D WebGL space shooter using Three.js and Next.js, showcasing advanced computer graphics techniques including:
-- **Procedural Texture Generation**: Real-time rendering of planet surfaces (Earth-like continental oceans, polar caps, and volcanic obsidian magma flows) and atmospheres using dynamically generated canvas maps wrapped around geometries.
-- **Relativistic Hazard Simulation**: Rendering a detailed black hole model featuring an accretion disk, photon ring, lensed atmospheric halo, and gravitational pull physics.
-- **Advanced Shader Effects**: Custom vertex and fragment shaders for planet atmospheric glows and additive glowing engine trail systems.
-- **Particle & Lighting Systems**: Implementing dynamic point lighting, engine pods, and procedural explosion particle bursts.
+🔗 **Play the Game Live:** [https://galactic-ruin.vercel.app/](https://galactic-ruin.vercel.app/)
 
 ---
 
-## 3. Features & Gameplay Mechanics
-- **Dynamic Speed Booster**: Activating the booster (Space) grants 3 seconds of speed boost, reduces black hole pull strength to 10%, ignores drag, and renders the player ship visually translucent blue/cyan (intangibility) to glide cleanly *through* all obstacles, enemy ships, and bullets.
-- **Sector 1 (Earth Orbit)**: Dodge incoming asteroids, fight off enemy waves, and defeat the Capital Boss Ship which uses 3 alternating bullet hell patterns (Fan Volley, rotating Spiral Barrage, and slow-moving Doom Blasts).
-- **Sector 2 (Singularity)**: Survive the extreme gravitational pull of a spinning black hole for 15 seconds. Steer away using thrusters and boosters to avoid getting sucked in.
-- **Top HUD Timers**: Centers real-time mission parameters (stay time, remaining time, booster duration) on screen.
-- **Pause & Navigation System**: Pause operations at any time to resume, restart the level instantly, or return to the main hangar menu.
+## 🎮 What is this Project?
+Galactic Ruin is a two-stage space combat and survival game showcasing advanced graphics techniques directly in the browser without plugins:
+- **Procedural Canvas Texturing**: Real-time rendering of detailed planets (Earth-like oceans, beaches, and polar caps in Sector 1; cracked volcanic obsidian and flowing magma in Sector 2) and atmospheres using dynamically generated canvas maps.
+- **Relativistic Black Hole Hazard**: Rendered singularity featuring a swirling accretion disk, photon ring, lensed atmospheric halo, and Z-axis gravitational suction physics.
+- **Visual Intangibility Indicator**: Activating the booster triggers a translucent cyan-blue glowing effect on the ship materials, allowing it to glide cleanly *through* all obstacles, enemy ships, and bullets without taking damage.
+- **Capital Boss Fight (Sector 1)**: Visual engines, rotating shields, and three alternating bullet hell patterns (Fan Volley, rotating Spiral Barrage, and heavy Doom Blasts).
+- **Navigation Controls**: Full Pause overlay menu with Resume, Restart Level, and Return to Hangar (Main Menu) options.
 
 ---
 
-## 4. Controls
+## 🕹️ Controls
 - **WASD / Arrow Keys**: Ship Navigation
-- **Space**: Thrust Booster (3 seconds of intangibility, covers distance 3x faster before boss phases)
+- **Space**: Thrust Booster (3 seconds of intangibility, gravity pull resistance, and 3x distance cover speed)
 - **F / J**: Plasma Weapon Fire
 - **ESC / HUD Button**: Pause Operations
 
 ---
 
-## 5. Development & Running Locally
-To launch the project locally:
+## 🛠️ Local Setup Instructions
 
+Follow these steps to run the project on your local machine:
+
+### 1. Prerequisites
+Make sure you have [Node.js](https://nodejs.org/) installed (v18+ recommended).
+
+### 2. Clone the Repository
 ```bash
-# Install dependencies
-npm install
-
-# Run the local development server
-npm run dev
-
-# Build for production
-npm run build
+git clone https://github.com/Tanmoy027/galactic-ruin.git
+cd galactic-ruin
 ```
-Open [http://localhost:3000](http://localhost:3000) on your browser to start the simulation.
+
+### 3. Install Dependencies
+```bash
+npm install
+```
+
+### 4. Run the Development Server
+```bash
+npm run dev
+```
+Open [http://localhost:3000](http://localhost:3000) in your web browser to play.
+
+### 5. Build for Production
+To generate an optimized production bundle:
+```bash
+npm run build
+npm run start
+```
+
+---
+
+## 🎓 Academic Info
+- **Project Type**: Computer Graphics Lab Semester Project
+- **Presentation Date**: 24th May 2026
+- **Technologies Used**: Next.js 16, React 19, Three.js, HTML5 Canvas, TailwindCSS
