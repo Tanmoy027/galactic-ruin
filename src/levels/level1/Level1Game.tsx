@@ -9,6 +9,8 @@ const INITIAL_HUD: HudState = {
   score: 0,
   weaponLevel: 1,
   powerCores: 0,
+  boosters: 0,
+  boostersCollected: 0,
   bossActive: false,
   bossHealth: 0,
   bossMaxHealth: 165,
@@ -103,7 +105,7 @@ export default function Level1Game() {
               <div className="h-3 bg-gray-800 rounded-full overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${hud.shield > 70 ? 'bg-cyan-500' :
-                      hud.shield > 30 ? 'bg-yellow-500' : 'bg-red-500'
+                    hud.shield > 30 ? 'bg-yellow-500' : 'bg-red-500'
                     }`}
                   style={{ width: `${Math.max(0, hud.shield)}%` }}
                 />
@@ -123,6 +125,19 @@ export default function Level1Game() {
                       }`}
                   />
                 ))}
+              </div>
+            </div>
+
+            {/* Boosters Indicator */}
+            <div className="bg-black/30 backdrop-blur-sm rounded-xl p-3 border border-orange-500/20 shadow-lg">
+              <div className="flex justify-between text-xs mb-1">
+                <span className="uppercase tracking-widest text-orange-300">Boosters</span>
+              </div>
+              <div className="flex gap-2 items-baseline">
+                <span className="text-lg font-bold text-orange-300">{hud.boosters}</span>
+                <span className="text-[10px] uppercase tracking-widest text-orange-200/80">
+                  Collected {hud.boostersCollected}/6
+                </span>
               </div>
             </div>
           </div>

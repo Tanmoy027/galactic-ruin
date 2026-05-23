@@ -20,6 +20,16 @@ const INITIAL_HUD: HudState = {
   bossMaxHealth: 240,
   stageComplete: false,
   gameOver: false,
+  boosters: 0,
+  boostersCollected: 0,
+  boostWarning: false,
+  boostActive: false,
+  boostTime: 0,
+};
+
+export type Level2Handle = {
+  canvas: HTMLCanvasElement;
+  setHud: (hud: HudState) => void;
 };
 
 export default function Level2Game() {
@@ -76,6 +86,12 @@ export default function Level2Game() {
         {hud.gravityActive && (
           <div className="absolute left-1/2 top-6 z-20 -translate-x-1/2 rounded-full border border-red-400/60 bg-black/50 px-5 py-2 text-xs font-semibold uppercase tracking-[0.3em] text-red-200 shadow-[0_0_20px_rgba(255,80,80,0.35)]">
             Gravity Puller Active - Hold S
+          </div>
+        )}
+
+        {hud.boostWarning && (
+          <div className="absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-full border border-orange-300/70 bg-black/60 px-4 py-2 text-xs font-semibold uppercase tracking-[0.35em] text-orange-200 shadow-[0_0_24px_rgba(255,150,80,0.45)]">
+            Boost Now - Tap Space
           </div>
         )}
 
@@ -170,6 +186,24 @@ export default function Level2Game() {
                 ))}
               </div>
             </div>
+
+            {/* Boosters Indicator */}
+            <div className="bg-black/30 backdrop-blur-sm rounded-xl p-3 border border-orange-500/20 shadow-lg">
+              <div className="flex justify-between text-xs mb-1">
+                <span className="uppercase tracking-widest text-orange-300">Boosters</span>
+              </div>
+              <div className="flex gap-2 items-baseline">
+                <span className="text-lg font-bold text-orange-300">{hud.boosters}</span>
+                <span className="text-[10px] uppercase tracking-widest text-orange-200/80">
+                  Collected {hud.boostersCollected}/6
+                </span>
+              </div>
+              {hud.boostActive && (
+                <div className="mt-2 text-[10px] uppercase tracking-widest text-orange-100/90">
+                  Boost Active {hud.boostTime.toFixed(1)}s
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Pause Button */}
@@ -212,8 +246,11 @@ export default function Level2Game() {
             <span className="text-white/80">WASD / Arrows</span>
             <span className="text-cyan-300">to move</span>
             <span className="text-white/80 mx-2">|</span>
-            <span className="text-white/80">SPACE / F</span>
+            <span className="text-white/80">F</span>
             <span className="text-cyan-300">to fire</span>
+            <span className="text-white/80 mx-2">|</span>
+            <span className="text-white/80">SPACE</span>
+            <span className="text-cyan-300">to boost</span>
             <span className="text-white/80 mx-2">|</span>
             <span className="text-white/80">SHIFT</span>
             <span className="text-cyan-300">to dash</span>

@@ -19,6 +19,11 @@ export type HudState = {
   bossMaxHealth: number;
   stageComplete: boolean;
   gameOver: boolean;
+  boosters: number;
+  boostersCollected: number;
+  boostWarning: boolean;
+  boostActive: boolean;
+  boostTime: number;
 };
 
 export type Level2Handle = {
@@ -93,6 +98,7 @@ type PowerUp = {
   velocityY: number;
   rotationSpeed: number;
   phase: number;
+  type: "power-core" | "booster";
 };
 
 type FinalBoss = {
@@ -110,7 +116,23 @@ type FinalBoss = {
 
 const MAX_WEAPON_LEVEL = 3;
 const FINAL_BOSS_MAX_HP = 240;
-const FINAL_BOSS_TRIGGER_Z = -18;
+const BOOSTERS_REQUIRED_TO_WIN = 6;
+const BOOSTERS_TOTAL_AVAILABLE = 10;
+const LEVEL2_BOOSTER_TOTAL = 6;
+const BOOSTER_STORAGE_KEY = "galacticRuinBoosters";
+const BOOSTER_COLLECTED_KEY = "galacticRuinBoostersCollected";
+const BLACK_HOLE_PULL_DURATION = 15;
+const BLACK_HOLE_SURVIVE_DURATION = 16;
+const BLACK_HOLE_SUCK_DURATION = 5;
+const BOOST_DURATION = 3;
+const BOOST_SPEED_MULTIPLIER = 1.4;
+const BOOST_THRUST = 6;
+const BLACK_HOLE_ESCAPE_DISTANCE = 6.5;
+const BLACK_HOLE_PULL_RADIUS = 48;
+const BLACK_HOLE_PULL_STRENGTH = 22;
+const BLACK_HOLE_PULL_RAMP = 0.75;
+const BLACK_HOLE_MAX_DRAG = 0.7;
+const BLACK_HOLE_DEATH_DISTANCE = 3.2;
 
 const HUD_DEFAULT: HudState = {
   shield: 100,
@@ -129,6 +151,11 @@ const HUD_DEFAULT: HudState = {
   bossMaxHealth: FINAL_BOSS_MAX_HP,
   stageComplete: false,
   gameOver: false,
+  boosters: 0,
+  boostersCollected: 0,
+  boostWarning: false,
+  boostActive: false,
+  boostTime: 0,
 };
 
 export function startLevel2(
@@ -316,11 +343,59 @@ export function startLevel2(
     return texture;
   }
 
+  function createAccretionDiskTexture() {
+    const size = 512;
+    const textureCanvas = document.createElement("canvas");
+    textureCanvas.width = size;
+    textureCanvas.height = size;
+
+    const context = textureCanvas.getContext("2d");
+    if (!context) return null;
+
+    const imageData = context.createImageData(size, size);
+    const data = imageData.data;
+    const center = size / 2;
+    const inner = size * 0.18;
+    const outer = size * 0.48;
+
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const dx = x - center;
+        const dy = y - center;
+        const radius = Math.sqrt(dx * dx + dy * dy);
+        if (radius < inner || radius > outer) continue;
+
+        const t = (radius - inner) / (outer - inner);
+        const ring = Math.sin(t * Math.PI);
+        const doppler = Math.min(1, Math.max(0, 0.5 + 0.7 * (dx / outer)));
+        const heat = 0.6 + 0.4 * doppler;
+
+        const red = 255;
+        const green = Math.floor(120 + 120 * heat);
+        const blue = Math.floor(35 + 20 * heat);
+        const alpha = Math.floor(255 * ring * (0.55 + 0.45 * doppler));
+
+        const index = (y * size + x) * 4;
+        data[index] = red;
+        data[index + 1] = green;
+        data[index + 2] = blue;
+        data[index + 3] = alpha;
+      }
+    }
+
+    context.putImageData(imageData, 0, 0);
+    const texture = new THREE.CanvasTexture(textureCanvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  }
+
   const nebulaTextures = [
     createNebulaTexture("rgba(255, 112, 64, 0.35)", "rgba(88, 24, 18, 0.22)"),
     createNebulaTexture("rgba(255, 64, 115, 0.22)", "rgba(88, 12, 44, 0.16)"),
     createNebulaTexture("rgba(255, 180, 70, 0.18)", "rgba(70, 32, 8, 0.14)"),
   ];
+
+  const accretionTexture = createAccretionDiskTexture();
 
   const nebulaSprites = [
     { position: [-110, 36, -320], scale: [240, 140], textureIndex: 0 },
@@ -444,6 +519,38 @@ export function startLevel2(
 
   const keys = new Set<string>();
   const hud: HudState = { ...HUD_DEFAULT };
+  const readStoredNumber = (key: string, fallback = 0) => {
+    try {
+      const value = window.localStorage.getItem(key);
+      if (value === null) return fallback;
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const writeStoredBoosters = (boosters: number, collected: number) => {
+    try {
+      window.localStorage.setItem(BOOSTER_STORAGE_KEY, String(boosters));
+      window.localStorage.setItem(
+        BOOSTER_COLLECTED_KEY,
+        String(collected),
+      );
+    } catch {
+      // Ignore storage errors in private mode.
+    }
+  };
+  const resetStoredBoosters = () => {
+    writeStoredBoosters(0, 0);
+  };
+  hud.boosters = Math.min(
+    BOOSTERS_TOTAL_AVAILABLE,
+    readStoredNumber(BOOSTER_STORAGE_KEY, 0),
+  );
+  hud.boostersCollected = Math.min(
+    BOOSTERS_TOTAL_AVAILABLE,
+    readStoredNumber(BOOSTER_COLLECTED_KEY, 0),
+  );
   let lastHudPush = 0;
   let stageComplete = false;
   let gameOver = false;
@@ -451,14 +558,29 @@ export function startLevel2(
   let finalBossSpawned = false;
   let bossDefeated = false;
   let bossVictoryTimer = 0;
+  let blackHole: THREE.Group | null = null;
+  let blackHoleDisk: THREE.Mesh | null = null;
+  let blackHoleActive = false;
+  let blackHoleTimer = 0;
   let spawnTimer = 0.38;
   let sideObstacleTimer = 1.2;
   let enemySpawnTimer = 0.6;
   let powerSpawnTimer = 8.2;
+  let boosterSpawnTimer = 6.2;
+  let boostersSpawned = 0;
+  let boostersReset = false;
+  let boostWarningTimer = 0;
+  let boostRangeActive = false;
   let lastShot = 0;
   let invulnerable = 0;
   let paused = false;
   let flashEffect = 0; // For ship hit flash effect
+  const levelStartTime = performance.now() / 1000;
+  let boostQueued = false;
+  let boostTime = 0;
+  let blackHolePullTimer = 0;
+  let blackHoleSurviveTimer = 0;
+  let blackHoleSuckTimer = 0;
   const HEAT_MAX = 100;
   const HEAT_PER_SHOT = 18;
   const HEAT_COOL_RATE = 36;
@@ -489,6 +611,7 @@ export function startLevel2(
   const shipRadius = 1.1;
   const playfieldX = 12.5;
   const playfieldY = 6.8;
+  const boostDirection = new THREE.Vector2();
   const tempVector = new THREE.Vector3();
   const muzzleWorld = new THREE.Vector3();
   const enemyAimVector = new THREE.Vector3();
@@ -570,6 +693,7 @@ export function startLevel2(
     speed?: number;
     velocityX?: number;
     velocityY?: number;
+    type?: PowerUp["type"];
   };
 
   function spawnPowerUp({
@@ -580,43 +704,62 @@ export function startLevel2(
     speed = 6,
     velocityX = THREE.MathUtils.randFloatSpread(0.28),
     velocityY = THREE.MathUtils.randFloatSpread(0.22),
+    type = "power-core",
   }: SpawnPowerUpOptions = {}) {
     const powerCore = new THREE.Group();
 
-    const coreMaterial = new THREE.MeshStandardMaterial({
-      color: 0x71fff1,
-      emissive: 0x22d6ff,
-      emissiveIntensity: 1.8,
-      roughness: 0.08,
-      metalness: 0.35,
-    });
-    const ringMaterial = new THREE.MeshStandardMaterial({
-      color: 0xfff1a6,
-      emissive: 0xffb441,
-      emissiveIntensity: 1.25,
-      roughness: 0.18,
-      metalness: 0.7,
-    });
+    if (type === "power-core") {
+      const coreMaterial = new THREE.MeshStandardMaterial({
+        color: 0x71fff1,
+        emissive: 0x22d6ff,
+        emissiveIntensity: 1.8,
+        roughness: 0.08,
+        metalness: 0.35,
+      });
+      const ringMaterial = new THREE.MeshStandardMaterial({
+        color: 0xfff1a6,
+        emissive: 0xffb441,
+        emissiveIntensity: 1.25,
+        roughness: 0.18,
+        metalness: 0.7,
+      });
 
-    const core = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.42, 1),
-      coreMaterial,
-    );
-    powerCore.add(core);
+      const core = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(0.42, 1),
+        coreMaterial,
+      );
+      powerCore.add(core);
 
-    const ringA = new THREE.Mesh(
-      new THREE.TorusGeometry(0.72, 0.055, 8, 36),
-      ringMaterial,
-    );
-    ringA.rotation.x = Math.PI / 2;
-    powerCore.add(ringA);
+      const ringA = new THREE.Mesh(
+        new THREE.TorusGeometry(0.72, 0.055, 8, 36),
+        ringMaterial,
+      );
+      ringA.rotation.x = Math.PI / 2;
+      powerCore.add(ringA);
 
-    const ringB = ringA.clone();
-    ringB.rotation.set(Math.PI / 2, Math.PI / 2, 0);
-    powerCore.add(ringB);
+      const ringB = ringA.clone();
+      ringB.rotation.set(Math.PI / 2, Math.PI / 2, 0);
+      powerCore.add(ringB);
 
-    const glow = new THREE.PointLight(0x6cf6ff, 2.4, 16);
-    powerCore.add(glow);
+      const glow = new THREE.PointLight(0x6cf6ff, 2.4, 16);
+      powerCore.add(glow);
+    } else {
+      // Booster
+      const boosterMaterial = new THREE.MeshStandardMaterial({
+        color: 0xffa500,
+        emissive: 0xffa500,
+        emissiveIntensity: 2,
+        roughness: 0.2,
+        metalness: 0.5,
+      });
+      const booster = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.5, 0),
+        boosterMaterial,
+      );
+      booster.rotation.x = Math.random() * Math.PI;
+      booster.rotation.y = Math.random() * Math.PI;
+      powerCore.add(booster);
+    }
 
     powerCore.position.copy(
       position ??
@@ -635,6 +778,7 @@ export function startLevel2(
       velocityY,
       rotationSpeed: THREE.MathUtils.randFloat(1.8, 3.1),
       phase: Math.random() * Math.PI * 2,
+      type,
     });
     scene.add(powerCore);
   }
@@ -649,14 +793,27 @@ export function startLevel2(
     const pickupPosition = powerUp.mesh.position.clone();
     removePowerUp(powerUp);
 
-    hud.powerCores += 1;
-    if (hud.weaponLevel < MAX_WEAPON_LEVEL) {
-      hud.weaponLevel += 1;
-      hud.score += 140;
+    if (powerUp.type === "power-core") {
+      hud.powerCores += 1;
+      if (hud.weaponLevel < MAX_WEAPON_LEVEL) {
+        hud.weaponLevel += 1;
+        hud.score += 140;
+      } else {
+        hud.shield = Math.min(100, hud.shield + 12);
+        hud.score += 90;
+      }
     } else {
-      hud.shield = Math.min(100, hud.shield + 12);
-      hud.score += 90;
+      const nextBoosters = Math.min(BOOSTERS_TOTAL_AVAILABLE, hud.boosters + 1);
+      const nextCollected = Math.min(
+        BOOSTERS_TOTAL_AVAILABLE,
+        hud.boostersCollected + 1,
+      );
+      hud.boosters = nextBoosters;
+      hud.boostersCollected = nextCollected;
+      writeStoredBoosters(nextBoosters, nextCollected);
+      hud.score += 50;
     }
+
 
     spawnBurst(pickupPosition, 0x6cf6ff);
   }
@@ -674,6 +831,15 @@ export function startLevel2(
         velocityY: 0,
       });
     });
+  }
+
+  function spawnBooster(options: SpawnPowerUpOptions = {}) {
+    if (boostersSpawned >= LEVEL2_BOOSTER_TOTAL) return;
+    spawnPowerUp({
+      ...options,
+      type: "booster",
+    });
+    boostersSpawned += 1;
   }
 
   type SpawnObstacleOptions = {
@@ -1043,452 +1209,847 @@ export function startLevel2(
     rightBlaster.position.x = 1.4;
     fighter.add(rightBlaster);
 
-    const wingLightGeometry = new THREE.SphereGeometry(0.09, 10, 10);
-    const leftWingLight = new THREE.Mesh(wingLightGeometry, markerMaterial);
-    leftWingLight.position.set(-1.92, -0.02, 0.2);
-    fighter.add(leftWingLight);
-    const rightWingLight = leftWingLight.clone();
-    rightWingLight.position.x = 1.92;
-    fighter.add(rightWingLight);
-
-    const engineGeometry = new THREE.CylinderGeometry(0.14, 0.18, 0.58, 12);
-    const leftEngine = new THREE.Mesh(engineGeometry, accentMaterial);
-    leftEngine.rotation.x = -Math.PI / 2;
-    leftEngine.position.set(-0.38, -0.13, -1.02);
-    fighter.add(leftEngine);
-    const rightEngine = leftEngine.clone();
-    rightEngine.position.x = 0.38;
-    fighter.add(rightEngine);
-
-    const glow = new THREE.Mesh(
-      new THREE.SphereGeometry(0.58, 18, 18),
-      new THREE.MeshBasicMaterial({
-        color: 0xff8b42,
-        transparent: true,
-        opacity: 0.58,
-      }),
+    const leftMarker = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.02, 0.02, 0.1, 8),
+      markerMaterial,
     );
-    glow.position.set(0, 0, -1.02);
-    fighter.add(glow);
+    leftMarker.position.set(-1.08, -0.1, 0.98);
+    fighter.add(leftMarker);
 
-    const threatLight = new THREE.PointLight(0xffa25c, 3.4, 22);
-    threatLight.position.set(0, 0.2, 0.5);
-    fighter.add(threatLight);
+    const rightMarker = leftMarker.clone();
+    rightMarker.position.x = 1.08;
+    fighter.add(rightMarker);
 
-    fighter.scale.setScalar(2.1);
-
-    const targetZ = THREE.MathUtils.randFloat(-19, -11.5);
     const entryRoll = Math.random();
-    let entryX = baseX;
-    let entryY = baseY;
-    let entryZ = THREE.MathUtils.randFloat(-72, -52);
+    let entryX = 0;
+    let entryY = 0;
+    const entryZ = -140;
 
-    if (entryRoll < 0.3) {
-      entryX = -playfieldX - 4.2;
+    if (immediate) {
+      entryX = baseX;
+      entryY = baseY;
+    } else if (entryRoll < 0.5) {
+      entryX = baseX < 0 ? -playfieldX - 8 : playfieldX + 8;
       entryY = THREE.MathUtils.randFloat(-playfieldY, playfieldY);
-      entryZ = THREE.MathUtils.randFloat(-48, -34);
-    } else if (entryRoll < 0.6) {
-      entryX = playfieldX + 4.2;
-      entryY = THREE.MathUtils.randFloat(-playfieldY, playfieldY);
-      entryZ = THREE.MathUtils.randFloat(-48, -34);
-    } else if (entryRoll < 0.78) {
+    } else {
       entryX = THREE.MathUtils.randFloat(-playfieldX, playfieldX);
-      entryY = playfieldY + 3.2;
-      entryZ = THREE.MathUtils.randFloat(-52, -36);
-    } else if (entryRoll < 0.96) {
-      entryX = THREE.MathUtils.randFloat(-playfieldX, playfieldX);
-      entryY = -playfieldY - 3.2;
-      entryZ = THREE.MathUtils.randFloat(-52, -36);
+      entryY = baseY < 0 ? -playfieldY - 4 : playfieldY + 4;
     }
 
-    fighter.position.set(
-      immediate ? baseX : entryX,
-      immediate ? baseY : entryY,
-      immediate ? targetZ : entryZ,
-    );
-    scene.add(fighter);
+    fighter.position.set(entryX, entryY, entryZ);
+    fighter.scale.set(0.8, 0.8, 0.8);
+    fighter.rotation.z = Math.random() * Math.PI * 2;
 
     enemyShips.push({
       mesh: fighter,
-      radius: 2.55,
+      radius: 1.2,
       hp: 3,
       maxHp: 3,
       hitFlash: 0,
-      fireCooldown: THREE.MathUtils.randFloat(0.16, 0.58),
+      fireCooldown: THREE.MathUtils.randFloat(1.2, 2.4),
       entryX,
       entryY,
       entryZ,
       baseX,
       baseY,
-      targetZ,
-      arrival: immediate ? 1 : 0,
-      approachSpeed: THREE.MathUtils.randFloat(0.75, 1.08),
+      targetZ: -18,
+      arrival: 0,
+      approachSpeed: THREE.MathUtils.randFloat(42, 58),
       phase: Math.random() * Math.PI * 2,
-      strafeAmplitude: THREE.MathUtils.randFloat(1.1, 2.2),
-      strafeSpeed: THREE.MathUtils.randFloat(0.82, 1.35),
-      bobAmplitude: THREE.MathUtils.randFloat(0.26, 0.72),
-      bobSpeed: THREE.MathUtils.randFloat(1.15, 1.9),
+      strafeAmplitude: THREE.MathUtils.randFloat(2.8, 4.6),
+      strafeSpeed: THREE.MathUtils.randFloat(0.8, 1.4),
+      bobAmplitude: THREE.MathUtils.randFloat(0.18, 0.34),
+      bobSpeed: THREE.MathUtils.randFloat(1.8, 2.8),
     });
+    scene.add(fighter);
   }
 
-  function primeEnemySquadron() {
-    spawnEnemyShip({ immediate: true, baseX: -4.8, baseY: 1.3 });
-    spawnEnemyShip({ immediate: true, baseX: 4.4, baseY: -1.1 });
-  }
+  function removeEnemy(enemy: Enemy) {
+    spawnBurst(enemy.mesh.position, 0xff8844, 18);
+    hud.score += 250;
 
-  primeEnemySquadron();
-
-  function clearEnemySquadron() {
-    for (let i = enemyShips.length - 1; i >= 0; i -= 1) {
-      scene.remove(enemyShips[i].mesh);
-      disposeObject3D(enemyShips[i].mesh);
-      enemyShips.splice(i, 1);
+    if (Math.random() < 0.6) {
+      spawnBooster({ position: enemy.mesh.position });
     }
 
-    for (let i = enemyBullets.length - 1; i >= 0; i -= 1) {
-      scene.remove(enemyBullets[i].mesh);
-      disposeObject3D(enemyBullets[i].mesh);
-      enemyBullets.splice(i, 1);
-    }
+    scene.remove(enemy.mesh);
+    disposeObject3D(enemy.mesh);
+    enemyShips.splice(enemyShips.indexOf(enemy), 1);
   }
 
   function spawnFinalBoss() {
-    if (finalBossSpawned) return;
-    finalBossSpawned = true;
-    clearEnemySquadron();
+    // No boss in this version
+  }
 
-    const boss = new THREE.Group();
+  function removeFinalBoss() {
+    // No boss in this version
+  }
 
-    const armorMaterial = new THREE.MeshStandardMaterial({
-      color: 0x271238,
-      emissive: 0x51115f,
-      emissiveIntensity: 0.78,
-      metalness: 0.82,
-      roughness: 0.22,
-    });
-    const coreMaterial = new THREE.MeshStandardMaterial({
-      color: 0xff4c9a,
-      emissive: 0xff1f75,
-      emissiveIntensity: 1.9,
-      metalness: 0.35,
-      roughness: 0.1,
-    });
-    const trimMaterial = new THREE.MeshStandardMaterial({
-      color: 0x66f4ff,
-      emissive: 0x20bdf4,
-      emissiveIntensity: 1.3,
-      metalness: 0.62,
-      roughness: 0.16,
-    });
-    const darkMaterial = new THREE.MeshStandardMaterial({
-      color: 0x130b1d,
-      emissive: 0x210416,
-      emissiveIntensity: 0.45,
-      metalness: 0.9,
-      roughness: 0.3,
-    });
+  function spawnBlackHole() {
+    if (blackHole) return;
 
-    const hull = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.45, 2.25, 4.7, 22),
-      armorMaterial,
+    const blackHoleGroup = new THREE.Group();
+
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(2.2, 40, 40),
+      new THREE.MeshStandardMaterial({
+        color: 0x050505,
+        roughness: 0.9,
+        metalness: 0.1,
+        emissive: 0x000000,
+      }),
     );
-    hull.rotation.x = -Math.PI / 2;
-    boss.add(hull);
+    blackHoleGroup.add(core);
 
-    const commandCore = new THREE.Mesh(
-      new THREE.SphereGeometry(0.95, 28, 28),
-      coreMaterial,
-    );
-    commandCore.scale.set(1.1, 0.72, 1.25);
-    commandCore.position.set(0, 0.3, 0.9);
-    boss.add(commandCore);
-
-    const crest = new THREE.Mesh(
-      new THREE.ConeGeometry(1.25, 1.8, 22),
-      trimMaterial,
-    );
-    crest.rotation.x = -Math.PI / 2;
-    crest.position.z = 2.85;
-    boss.add(crest);
-
-    const wingGeometry = new THREE.BoxGeometry(6.8, 0.18, 1.3);
-    const leftWing = new THREE.Mesh(wingGeometry, armorMaterial);
-    leftWing.position.set(-3.4, -0.12, 0.05);
-    leftWing.rotation.z = -0.18;
-    leftWing.rotation.y = 0.16;
-    boss.add(leftWing);
-    const rightWing = leftWing.clone();
-    rightWing.position.x = 3.4;
-    rightWing.rotation.z = 0.18;
-    rightWing.rotation.y = -0.16;
-    boss.add(rightWing);
-
-    const pylonGeometry = new THREE.BoxGeometry(0.32, 0.42, 2.5);
-    [-2.45, 2.45].forEach((xPosition) => {
-      const pylon = new THREE.Mesh(pylonGeometry, darkMaterial);
-      pylon.position.set(xPosition, -0.15, 1.15);
-      boss.add(pylon);
-    });
-
-    const cannonGeometry = new THREE.CylinderGeometry(0.13, 0.16, 2.2, 14);
-    [-2.6, 0, 2.6].forEach((xPosition) => {
-      const cannon = new THREE.Mesh(cannonGeometry, trimMaterial);
-      cannon.rotation.x = -Math.PI / 2;
-      cannon.position.set(xPosition, -0.35, 2.15);
-      boss.add(cannon);
-    });
-
-    const shieldRing = new THREE.Mesh(
-      new THREE.TorusGeometry(3.75, 0.055, 12, 72),
+    const disk = new THREE.Mesh(
+      new THREE.RingGeometry(2.1, 6.2, 128, 1),
       new THREE.MeshBasicMaterial({
-        color: 0x67f7ff,
+        map: accretionTexture ?? undefined,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
       }),
     );
-    shieldRing.rotation.x = Math.PI / 2;
-    boss.add(shieldRing);
+    disk.rotation.set(Math.PI / 2.25, 0.45, -0.18);
+    disk.scale.set(1.35, 0.58, 1.35);
+    blackHoleGroup.add(disk);
 
-    const threatLight = new THREE.PointLight(0xff3f8a, 6.5, 52);
-    threatLight.position.set(0, 0.8, 1.8);
-    boss.add(threatLight);
-
-    boss.position.set(0, 2.7, -54);
-    scene.add(boss);
-
-    finalBoss = {
-      mesh: boss,
-      radius: 5.45,
-      hp: FINAL_BOSS_MAX_HP,
-      maxHp: FINAL_BOSS_MAX_HP,
-      hitFlash: 0,
-      fireCooldown: 0.85,
-      entryZ: -54,
-      targetZ: -9.5,
-      arrival: 0,
-      phase: Math.random() * Math.PI * 2,
-    };
-
-    hud.bossActive = true;
-    hud.bossHealth = FINAL_BOSS_MAX_HP;
-    hud.bossMaxHealth = FINAL_BOSS_MAX_HP;
-    spawnBurst(new THREE.Vector3(0, 2.7, -9.5), 0xff3f8a);
-  }
-
-  function spawnBossBullet(boss: FinalBoss, spreadX: number, spreadY: number) {
-    const bullet = new THREE.Mesh(
-      new THREE.SphereGeometry(0.22, 14, 14),
-      new THREE.MeshStandardMaterial({
-        color: 0xff3f8a,
-        emissive: 0xff1f75,
-        emissiveIntensity: 1.7,
-        roughness: 0.12,
-        metalness: 0.28,
-      }),
-    );
-
-    bullet.position.copy(boss.mesh.position);
-    bullet.position.x += spreadX * 3.2;
-    bullet.position.y += 0.15 + spreadY * 1.2;
-    bullet.position.z += 2.8;
-
-    enemyAimVector
-      .copy(ship.position)
-      .sub(bullet.position)
-      .normalize();
-    enemyAimVector.x += spreadX * 0.2;
-    enemyAimVector.y += spreadY * 0.16;
-    enemyAimVector.normalize().multiplyScalar(17.5);
-
-    scene.add(bullet);
-    enemyBullets.push({
-      mesh: bullet,
-      velocity: enemyAimVector.clone(),
-      radius: 0.26,
-      damage: 20,
-    });
-  }
-
-  function fireBossVolley(boss: FinalBoss) {
-    [
-      { x: -0.58, y: 0.13 },
-      { x: -0.28, y: 0.05 },
-      { x: 0, y: 0 },
-      { x: 0.28, y: -0.05 },
-      { x: 0.58, y: -0.13 },
-    ].forEach(({ x, y }) => spawnBossBullet(boss, x, y));
-  }
-
-  function defeatFinalBoss(boss: FinalBoss) {
-    const bossPosition = boss.mesh.position.clone();
-
-    for (let i = 0; i < 6; i += 1) {
-      spawnBurst(
-        bossPosition
-          .clone()
-          .add(new THREE.Vector3(
-            THREE.MathUtils.randFloatSpread(4.2),
-            THREE.MathUtils.randFloatSpread(2.4),
-            THREE.MathUtils.randFloatSpread(3),
-          )),
-        i % 2 === 0 ? 0xff3f8a : 0x6cf6ff,
-      );
-    }
-
-    scene.remove(boss.mesh);
-    disposeObject3D(boss.mesh);
-    finalBoss = null;
-    bossDefeated = true;
-    bossVictoryTimer = 2.3;
-    hud.bossActive = false;
-    hud.bossHealth = 0;
-    hud.score += 1500;
-
-    for (let i = enemyBullets.length - 1; i >= 0; i -= 1) {
-      scene.remove(enemyBullets[i].mesh);
-      disposeObject3D(enemyBullets[i].mesh);
-      enemyBullets.splice(i, 1);
-    }
-  }
-
-  function handleBossHit(boss: FinalBoss, damage: number) {
-    const weaponMultiplier =
-      hud.weaponLevel === 1 ? 0.25 : hud.weaponLevel === 2 ? 0.72 : 1;
-
-    boss.hp = Math.max(0, boss.hp - damage * weaponMultiplier);
-    boss.hitFlash = 0.18;
-    hud.bossHealth = Math.ceil(boss.hp);
-
-    if (boss.hp <= 0) {
-      defeatFinalBoss(boss);
-    }
-  }
-
-  function spawnBullet() {
-    muzzle.getWorldPosition(muzzleWorld);
-
-    const loadout =
-      hud.weaponLevel === 1
-        ? [{ offsetX: 0, offsetY: 0, damage: 1, scale: 1 }]
-        : hud.weaponLevel === 2
-          ? [
-            { offsetX: -0.34, offsetY: 0.02, damage: 1, scale: 1.1 },
-            { offsetX: 0.34, offsetY: 0.02, damage: 1, scale: 1.1 },
-          ]
-          : [
-            { offsetX: -0.46, offsetY: 0.03, damage: 0.9, scale: 1.15 },
-            { offsetX: 0, offsetY: 0.12, damage: 1.35, scale: 1.35 },
-            { offsetX: 0.46, offsetY: 0.03, damage: 0.9, scale: 1.15 },
-          ];
-
-    const shotColor = hud.weaponLevel === 3 ? 0xfff1a6 : 0x6cf6ff;
-    const glowColor = hud.weaponLevel === 3 ? 0xffb441 : 0x6cf6ff;
-
-    for (const shot of loadout) {
-      const bulletGroup = new THREE.Group();
-
-      const coreGeometry = new THREE.SphereGeometry(0.1 * shot.scale, 10, 10);
-      const coreMaterial = new THREE.MeshBasicMaterial({
-        color: shotColor,
-      });
-      const core = new THREE.Mesh(coreGeometry, coreMaterial);
-      bulletGroup.add(core);
-
-      const glowGeometry = new THREE.SphereGeometry(0.17 * shot.scale, 10, 10);
-      const glowMaterial = new THREE.MeshBasicMaterial({
-        color: glowColor,
+    const lensGlow = new THREE.Mesh(
+      new THREE.RingGeometry(3.0, 7.2, 96),
+      new THREE.MeshBasicMaterial({
+        color: 0xffa968,
         transparent: true,
-        opacity: hud.weaponLevel === 3 ? 0.58 : 0.42,
-      });
-      const glow = new THREE.Mesh(glowGeometry, glowMaterial);
-      bulletGroup.add(glow);
-
-      bulletGroup.position.copy(muzzleWorld);
-      bulletGroup.position.x += shot.offsetX;
-      bulletGroup.position.y += shot.offsetY;
-      scene.add(bulletGroup);
-      bullets.push({
-        mesh: bulletGroup,
-        speed: hud.weaponLevel === 3 ? 39 : hud.weaponLevel === 2 ? 35 : 32,
-        radius: 0.15 * shot.scale,
-        damage: shot.damage,
-      });
-    }
-  }
-
-  function spawnEnemyBullet(enemy: Enemy) {
-    const bullet = new THREE.Mesh(
-      new THREE.SphereGeometry(0.14, 10, 10),
-      new THREE.MeshStandardMaterial({
-        color: 0xff6a42,
-        emissive: 0xff4d1f,
-        emissiveIntensity: 1.1,
-        roughness: 0.18,
-        metalness: 0.2,
+        opacity: 0.2,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
       }),
     );
-    bullet.position.copy(enemy.mesh.position);
-    bullet.position.z += 0.75;
+    lensGlow.rotation.copy(disk.rotation);
+    blackHoleGroup.add(lensGlow);
 
-    enemyAimVector
-      .copy(ship.position)
-      .sub(enemy.mesh.position)
-      .normalize()
-      .multiplyScalar(14);
-
-    scene.add(bullet);
-    enemyBullets.push({
-      mesh: bullet,
-      velocity: enemyAimVector.clone(),
-      radius: 0.18,
-      damage: 15,
-    });
+    blackHoleGroup.position.set(11.2, 0.6, -24);
+    blackHoleGroup.renderOrder = 5;
+    scene.add(blackHoleGroup);
+    blackHole = blackHoleGroup;
+    blackHoleDisk = disk;
+    blackHoleActive = true;
+    blackHoleTimer = 0;
+    blackHolePullTimer = BLACK_HOLE_PULL_DURATION;
+    blackHoleSurviveTimer = 0;
+    blackHoleSuckTimer = 0;
+    boostWarningTimer = 2;
+    boostRangeActive = false;
   }
 
-  function spawnBurst(position: THREE.Vector3, color: number) {
-    const count = 35;
-    const positions = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
-    const sizes = new Float32Array(count);
-    const velocities = new Float32Array(count * 3);
+
+  function spawnBurst(
+    position: THREE.Vector3,
+    color: THREE.ColorRepresentation,
+    count = 12,
+  ) {
+    const burstGeometry = new THREE.BufferGeometry();
+    const burstPositions = new Float32Array(count * 3);
+    const burstVelocities = new Float32Array(count * 3);
 
     for (let i = 0; i < count; i += 1) {
       const i3 = i * 3;
-      positions[i3] = position.x + THREE.MathUtils.randFloatSpread(0.5);
-      positions[i3 + 1] = position.y + THREE.MathUtils.randFloatSpread(0.5);
-      positions[i3 + 2] = position.z + THREE.MathUtils.randFloatSpread(0.5);
-
-      // Color variation
-      const colorObj = new THREE.Color(color);
-      colors[i3] = colorObj.r + THREE.MathUtils.randFloatSpread(0.2);
-      colors[i3 + 1] = colorObj.g + THREE.MathUtils.randFloatSpread(0.2);
-      colors[i3 + 2] = colorObj.b + THREE.MathUtils.randFloatSpread(0.2);
-
-      // Size variation
-      sizes[i] = THREE.MathUtils.randFloat(0.1, 0.4);
-
-      // Velocity
-      velocities[i3] = THREE.MathUtils.randFloatSpread(6);
-      velocities[i3 + 1] = THREE.MathUtils.randFloatSpread(4);
-      velocities[i3 + 2] = THREE.MathUtils.randFloatSpread(6);
+      const velocity = new THREE.Vector3(
+        THREE.MathUtils.randFloatSpread(12),
+        THREE.MathUtils.randFloatSpread(12),
+        THREE.MathUtils.randFloatSpread(12),
+      );
+      burstPositions[i3] = 0;
+      burstPositions[i3 + 1] = 0;
+      burstPositions[i3 + 2] = 0;
+      burstVelocities[i3] = velocity.x;
+      burstVelocities[i3 + 1] = velocity.y;
+      burstVelocities[i3 + 2] = velocity.z;
     }
 
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-    geometry.setAttribute("size", new THREE.BufferAttribute(sizes, 1));
+    burstGeometry.setAttribute(
+      "position",
+      new THREE.BufferAttribute(burstPositions, 3),
+    );
 
-    const material = new THREE.PointsMaterial({
-      color: 0xffffff,
-      size: 0.3,
+    const burstMaterial = new THREE.PointsMaterial({
+      color,
+      size: 0.2,
+      sizeAttenuation: true,
       transparent: true,
-      opacity: 0.9,
-      vertexColors: true,
+      opacity: 0.8,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
 
-    const points = new THREE.Points(geometry, material);
-    scene.add(points);
-    bursts.push({ points, velocities, life: 1.2 });
+    const burstPoints = new THREE.Points(burstGeometry, burstMaterial);
+    burstPoints.position.copy(position);
+    scene.add(burstPoints);
+
+    bursts.push({
+      points: burstPoints,
+      velocities: burstVelocities,
+      life: 0.6,
+    });
+  }
+
+  function update() {
+    const now = performance.now() / 1000;
+    const delta = Math.min(0.016, now - lastTime);
+    lastTime = now;
+
+    if (paused) return;
+
+    if (gameOver || stageComplete) {
+      if (!boostersReset) {
+        resetStoredBoosters();
+        boostersReset = true;
+      }
+      updateHud(now);
+      renderer.render(scene, camera);
+      return;
+    }
+
+    if (boostWarningTimer > 0) {
+      boostWarningTimer = Math.max(0, boostWarningTimer - delta);
+    }
+
+    if (boostTime > 0) {
+      boostTime = Math.max(0, boostTime - delta);
+    }
+
+    if (boostQueued) {
+      boostQueued = false;
+      if (hud.boosters > 0) {
+        hud.boosters -= 1;
+        writeStoredBoosters(hud.boosters, hud.boostersCollected);
+        boostTime = Math.min(
+          BOOST_DURATION * BOOSTERS_TOTAL_AVAILABLE,
+          boostTime + BOOST_DURATION,
+        );
+      }
+    }
+
+    const boostActive = boostTime > 0;
+
+    // Update HUD state
+    hud.heat = heat;
+    hud.heatOverheated = heatOverheated;
+    hud.dashCooldown = dashCooldown;
+    hud.dashReady = dashCooldown <= 0;
+    hud.gravityActive = gravityActive;
+    hud.boostActive = boostActive;
+    hud.boostTime = boostTime;
+
+    if (!finalBossSpawned) {
+      const elapsedLevel = now - levelStartTime;
+      if (hud.score >= 1200 || elapsedLevel >= 35) {
+        finalBossSpawned = true;
+        spawnBlackHole();
+      }
+    }
+
+    let gravityDrag = 1;
+
+    if (blackHoleActive && blackHole) {
+      blackHoleTimer += delta;
+      if (blackHoleDisk) {
+        blackHoleDisk.rotation.z += delta * 0.35;
+      }
+      const dx = ship.position.x - blackHole.position.x;
+      const dy = ship.position.y - blackHole.position.y;
+      const distance = Math.hypot(dx, dy);
+      const inBoostRange = distance <= BLACK_HOLE_PULL_RADIUS + 6;
+      if (blackHolePullTimer > 0) {
+        blackHolePullTimer = Math.max(0, blackHolePullTimer - delta);
+      }
+      const pullActive = blackHolePullTimer > 0;
+      const pullFactor = pullActive
+        ? Math.min(
+          1,
+          Math.max(
+            0,
+            (BLACK_HOLE_PULL_RADIUS - distance) / BLACK_HOLE_PULL_RADIUS,
+          ),
+        )
+        : 0;
+
+      if (pullFactor > 0) {
+        gravityDrag = 1 - pullFactor * BLACK_HOLE_MAX_DRAG;
+        const pullStrength =
+          (BLACK_HOLE_PULL_STRENGTH + blackHoleTimer * BLACK_HOLE_PULL_RAMP) *
+          pullFactor;
+        tempVector.subVectors(blackHole.position, ship.position);
+        tempVector.z = 0;
+        if (tempVector.lengthSq() > 0.0001) {
+          tempVector.normalize();
+          ship.position.addScaledVector(tempVector, pullStrength * delta);
+        }
+      }
+
+      if (pullActive && inBoostRange && !boostRangeActive && hud.boosters > 0) {
+        boostWarningTimer = 1.3;
+      }
+      boostRangeActive = pullActive && inBoostRange;
+
+      if (
+        distance < BLACK_HOLE_ESCAPE_DISTANCE &&
+        hud.boostersCollected >= BOOSTERS_REQUIRED_TO_WIN
+      ) {
+        stageComplete = true;
+        hud.stageComplete = true;
+        blackHoleActive = false;
+      }
+
+      if (distance < BLACK_HOLE_DEATH_DISTANCE) {
+        gameOver = true;
+        hud.gameOver = true;
+      }
+    } else {
+      boostRangeActive = false;
+    }
+
+    if (boostTime > 0 && gravityDrag < 1) {
+      gravityDrag = Math.min(1, gravityDrag + 0.35);
+    }
+
+    hud.boostWarning = boostWarningTimer > 0;
+
+    if (now - lastHudPush > 0.05) {
+      onHudUpdate({ ...hud });
+      lastHudPush = now;
+    }
+
+    // Ship movement
+    const baseMoveSpeed = 12 * gravityDrag;
+    const boostActive = boostTime > 0;
+    const moveSpeed = boostActive
+      ? baseMoveSpeed * BOOST_SPEED_MULTIPLIER
+      : baseMoveSpeed;
+    const bankAmount = 0.4;
+    const move = new THREE.Vector2();
+
+    if (keys.has("KeyW") || keys.has("ArrowUp")) {
+      move.y += 1;
+    }
+    if (keys.has("KeyS") || keys.has("ArrowDown")) {
+      move.y -= 1;
+    }
+    if (keys.has("KeyA") || keys.has("ArrowLeft")) {
+      move.x -= 1;
+    }
+    if (keys.has("KeyD") || keys.has("ArrowRight")) {
+      move.x += 1;
+    }
+
+    if (move.length() > 0.01) {
+      lastMoveDir.copy(move).normalize();
+    }
+
+    if (dashActive > 0) {
+      dashActive -= delta;
+      ship.position.x += dashDirection.x * DASH_SPEED * delta;
+      ship.position.y += dashDirection.y * DASH_SPEED * delta;
+    } else {
+      ship.position.x += move.x * moveSpeed * delta;
+      ship.position.y += move.y * moveSpeed * delta;
+    }
+
+    if (boostActive) {
+      if (move.length() > 0.01) {
+        boostDirection.copy(move).normalize();
+      } else {
+        boostDirection.copy(lastMoveDir);
+      }
+      ship.position.x += boostDirection.x * BOOST_THRUST * delta;
+      ship.position.y += boostDirection.y * BOOST_THRUST * delta;
+
+      if (blackHoleActive && blackHole) {
+        tempVector.subVectors(ship.position, blackHole.position);
+        tempVector.z = 0;
+        if (tempVector.lengthSq() > 0.0001) {
+          tempVector.normalize();
+          ship.position.addScaledVector(tempVector, BOOST_THRUST * 0.6 * delta);
+        }
+      }
+    }
+
+    // Update ship position
+    ship.position.x = THREE.MathUtils.clamp(
+      ship.position.x,
+      -playfieldX,
+      playfieldX,
+    );
+    ship.position.y = THREE.MathUtils.clamp(
+      ship.position.y,
+      -playfieldY,
+      playfieldY,
+    );
+
+    // Ship rotation for banking
+    ship.rotation.z = -move.x * bankAmount;
+    ship.rotation.x = -move.y * bankAmount * 0.5;
+
+    // Update ship engine trails and pods
+    trailMaterial.uniforms.uTime.value = now;
+    let enginePower = move.length() > 0.1 ? 1 : 0.5;
+    if (boostActive) {
+      enginePower = Math.max(enginePower, 1.35);
+    }
+    trailMaterial.uniforms.uPower.value = THREE.MathUtils.lerp(
+      trailMaterial.uniforms.uPower.value,
+      enginePower,
+      delta * 10,
+    );
+
+    const podOffset = 0.2 + move.x * 0.5;
+    leftPod.position.x = -1 - podOffset;
+    rightPod.position.x = 1 + podOffset;
+
+    // Update cockpit emissive
+    cockpitMaterial.emissiveIntensity = 1 + Math.sin(now * 5) * 0.1;
+
+    // Update ship material emissives for hit flash
+    if (flashEffect > 0) {
+      const intensity = 1 + flashEffect * 2;
+      shipMaterialEmissives.forEach((mat) => {
+        mat.emissiveIntensity = intensity;
+      });
+      flashEffect -= delta * 4;
+    } else {
+      shipMaterialEmissives.forEach((mat) => {
+        mat.emissiveIntensity = 1;
+      });
+    }
+
+    // Firing logic
+    if (
+      (keys.has("KeyF") || keys.has("KeyJ")) &&
+      now - lastShot > 0.1 &&
+      !heatOverheated
+    ) {
+      lastShot = now;
+      heat = Math.min(HEAT_MAX, heat + HEAT_PER_SHOT);
+      if (heat >= HEAT_MAX) {
+        heatOverheated = true;
+        overheatCooldown = OVERHEAT_RESET_TIME;
+      }
+
+      muzzle.getWorldPosition(muzzleWorld);
+
+      const fireBullet = (offsetX: number, offsetZ: number) => {
+        const bullet = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.08, 0.08, 1.2, 8),
+          new THREE.MeshBasicMaterial({ color: 0x88ddff }),
+        );
+        bullet.rotation.x = Math.PI / 2;
+        bullet.position.set(
+          muzzleWorld.x + offsetX,
+          muzzleWorld.y,
+          muzzleWorld.z + offsetZ,
+        );
+        scene.add(bullet);
+        bullets.push({
+          mesh: bullet,
+          speed: 45,
+          radius: 0.1,
+          damage: 1,
+        });
+      };
+
+      if (hud.weaponLevel === 1) {
+        fireBullet(0, 0);
+      } else if (hud.weaponLevel === 2) {
+        fireBullet(-0.3, 0);
+        fireBullet(0.3, 0);
+      } else {
+        // Nova Cannon
+        fireBullet(0, 0);
+        fireBullet(-0.6, -0.2);
+        fireBullet(0.6, -0.2);
+      }
+    }
+
+    // Heat management
+    if (heatOverheated) {
+      overheatCooldown -= delta;
+      if (overheatCooldown <= 0) {
+        heatOverheated = false;
+        heat = 0;
+      }
+    } else if (heat > 0) {
+      heat = Math.max(0, heat - HEAT_COOL_RATE * delta);
+    }
+
+    // Dash management
+    if (dashCooldown > 0) {
+      dashCooldown -= delta;
+    }
+    if (dashQueued && dashCooldown <= 0) {
+      dashActive = DASH_DURATION;
+      dashCooldown = DASH_COOLDOWN;
+      dashQueued = false;
+      invulnerable = DASH_DURATION;
+    }
+
+    // Gravity event
+    gravityCooldown -= delta;
+    if (gravityCooldown <= 0 && !gravityActive) {
+      gravityActive = true;
+      gravityTimer = GRAVITY_EVENT_DURATION;
+      gravityCooldown = THREE.MathUtils.randFloat(
+        GRAVITY_EVENT_MIN_COOLDOWN,
+        GRAVITY_EVENT_MAX_COOLDOWN,
+      );
+    }
+
+    if (gravityActive) {
+      gravityTimer -= delta;
+      if (gravityTimer <= 0) {
+        gravityActive = false;
+      }
+    }
+
+    // Update bullets
+    for (let i = bullets.length - 1; i >= 0; i -= 1) {
+      const bullet = bullets[i];
+      bullet.mesh.position.z -= bullet.speed * delta;
+      if (bullet.mesh.position.z < -150) {
+        scene.remove(bullet.mesh);
+        disposeObject3D(bullet.mesh);
+        bullets.splice(i, 1);
+      }
+    }
+
+    // Update obstacles
+    for (let i = obstacles.length - 1; i >= 0; i -= 1) {
+      const obstacle = obstacles[i];
+      obstacle.mesh.position.z += obstacle.speed * delta;
+      obstacle.mesh.position.x += obstacle.velocityX * delta;
+      obstacle.mesh.position.y += obstacle.velocityY * delta;
+
+      // Wobble effect
+      obstacle.wobblePhase += obstacle.wobbleSpeed * delta;
+      obstacle.mesh.rotation.x +=
+        Math.sin(obstacle.wobblePhase) * obstacle.wobbleAmount * delta;
+      obstacle.mesh.rotation.y +=
+        Math.cos(obstacle.wobblePhase * 0.8) * obstacle.wobbleAmount * delta;
+
+      if (obstacle.hitFlash > 0) {
+        obstacle.hitFlash -= delta * 3;
+        if (obstacle.mesh.material instanceof THREE.MeshStandardMaterial) {
+          obstacle.mesh.material.color.lerp(
+            obstacle.baseColor,
+            1 - obstacle.hitFlash,
+          );
+        }
+      }
+
+      if (obstacle.mesh.position.z > 15) {
+        scene.remove(obstacle.mesh);
+        disposeObject3D(obstacle.mesh);
+        obstacles.splice(i, 1);
+      }
+    }
+
+    // Update enemy ships
+    for (let i = enemyShips.length - 1; i >= 0; i -= 1) {
+      const enemy = enemyShips[i];
+      if (enemy.arrival < 1) {
+        enemy.arrival = Math.min(
+          1,
+          enemy.arrival + (enemy.approachSpeed / 100) * delta,
+        );
+        enemy.mesh.position.x = THREE.MathUtils.lerp(
+          enemy.entryX,
+          enemy.baseX,
+          enemy.arrival,
+        );
+        enemy.mesh.position.y = THREE.MathUtils.lerp(
+          enemy.entryY,
+          enemy.baseY,
+          enemy.arrival,
+        );
+        enemy.mesh.position.z = THREE.MathUtils.lerp(
+          enemy.entryZ,
+          enemy.targetZ,
+          enemy.arrival,
+        );
+      } else {
+        enemy.phase += delta;
+        enemy.mesh.position.x =
+          enemy.baseX + Math.sin(enemy.phase * enemy.strafeSpeed) * enemy.strafeAmplitude;
+        enemy.mesh.position.y =
+          enemy.baseY + Math.cos(enemy.phase * enemy.bobSpeed) * enemy.bobAmplitude;
+      }
+
+      enemy.fireCooldown -= delta;
+      if (enemy.fireCooldown <= 0) {
+        enemy.fireCooldown = THREE.MathUtils.randFloat(1.8, 3.2);
+        const bullet = new THREE.Mesh(
+          new THREE.SphereGeometry(0.2, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0xff6622 }),
+        );
+        bullet.position.copy(enemy.mesh.position);
+        enemyAimVector
+          .subVectors(ship.position, enemy.mesh.position)
+          .normalize();
+        enemyBullets.push({
+          mesh: bullet,
+          velocity: enemyAimVector.multiplyScalar(28),
+          radius: 0.2,
+          damage: 10,
+        });
+        scene.add(bullet);
+      }
+
+      if (enemy.hitFlash > 0) {
+        enemy.hitFlash -= delta * 3;
+        // Flashing logic for enemy would go here
+      }
+    }
+
+    // Update enemy bullets
+    for (let i = enemyBullets.length - 1; i >= 0; i -= 1) {
+      const bullet = enemyBullets[i];
+      bullet.mesh.position.add(
+        tempVector.copy(bullet.velocity).multiplyScalar(delta),
+      );
+      if (bullet.mesh.position.z > 15) {
+        scene.remove(bullet.mesh);
+        disposeObject3D(bullet.mesh);
+        enemyBullets.splice(i, 1);
+      }
+    }
+
+    // Update power-ups
+    for (let i = powerUps.length - 1; i >= 0; i -= 1) {
+      const powerUp = powerUps[i];
+      powerUp.mesh.position.z += powerUp.speed * delta;
+      powerUp.mesh.position.x += powerUp.velocityX * delta;
+      powerUp.mesh.position.y += powerUp.velocityY * delta;
+      powerUp.mesh.rotation.y += powerUp.rotationSpeed * delta;
+      powerUp.mesh.rotation.x += powerUp.rotationSpeed * 0.7 * delta;
+
+      if (powerUp.mesh.position.z > 15) {
+        removePowerUp(powerUp);
+      }
+    }
+
+    // Update bursts
+    for (let i = bursts.length - 1; i >= 0; i -= 1) {
+      const burst = bursts[i];
+      burst.life -= delta;
+      const positions = burst.points.geometry.getAttribute(
+        "position",
+      ) as THREE.BufferAttribute;
+      for (let j = 0; j < positions.count; j += 1) {
+        const j3 = j * 3;
+        positions.setX(j, positions.getX(j) + burst.velocities[j3] * delta);
+        positions.setY(j, positions.getY(j) + burst.velocities[j3 + 1] * delta);
+        positions.setZ(j, positions.getZ(j) + burst.velocities[j3 + 2] * delta);
+      }
+      positions.needsUpdate = true;
+
+      if (burst.life <= 0) {
+        scene.remove(burst.points);
+        burst.points.geometry.dispose();
+        (burst.points.material as THREE.Material).dispose();
+        bursts.splice(i, 1);
+      }
+    }
+
+    // Spawning logic
+    spawnTimer -= delta;
+    if (spawnTimer <= 0) {
+      spawnTimer = THREE.MathUtils.randFloat(0.4, 0.8);
+      spawnObstacle();
+    }
+
+    sideObstacleTimer -= delta;
+    if (sideObstacleTimer <= 0) {
+      sideObstacleTimer = THREE.MathUtils.randFloat(1.8, 3.2);
+      spawnCrossingObstacle();
+    }
+
+    enemySpawnTimer -= delta;
+    if (enemySpawnTimer <= 0) {
+      enemySpawnTimer = THREE.MathUtils.randFloat(2.5, 4.5);
+      spawnEnemyShip({});
+    }
+
+    powerSpawnTimer -= delta;
+    if (powerSpawnTimer <= 0) {
+      powerSpawnTimer = THREE.MathUtils.randFloat(10, 15);
+      spawnPowerUp();
+    }
+
+    boosterSpawnTimer -= delta;
+    if (boosterSpawnTimer <= 0 && boostersSpawned < LEVEL2_BOOSTER_TOTAL) {
+      spawnBooster({
+        z: -126,
+        speed: 6.1,
+      });
+      boosterSpawnTimer = THREE.MathUtils.randFloat(7.5, 12);
+    }
+
+    // Collision detection
+    const shipWorldPos = ship.position;
+
+    // Player bullets vs obstacles
+    for (let i = bullets.length - 1; i >= 0; i -= 1) {
+      const bullet = bullets[i];
+      for (let j = obstacles.length - 1; j >= 0; j -= 1) {
+        const obstacle = obstacles[j];
+        if (
+          bullet.mesh.position.distanceTo(obstacle.mesh.position) <
+          bullet.radius + obstacle.radius
+        ) {
+          scene.remove(bullet.mesh);
+          disposeObject3D(bullet.mesh);
+          bullets.splice(i, 1);
+
+          obstacle.hp -= bullet.damage;
+          obstacle.hitFlash = 1;
+          if (obstacle.hp <= 0) {
+            spawnBurst(obstacle.mesh.position, 0xaaaaaa);
+            hud.score += 50;
+            scene.remove(obstacle.mesh);
+            disposeObject3D(obstacle.mesh);
+            obstacles.splice(j, 1);
+          }
+          break; // Bullet can only hit one thing
+        }
+      }
+    }
+
+    // Player bullets vs enemies
+    for (let i = bullets.length - 1; i >= 0; i -= 1) {
+      const bullet = bullets[i];
+      if (!bullet) continue;
+      for (let j = enemyShips.length - 1; j >= 0; j -= 1) {
+        const enemy = enemyShips[j];
+        if (
+          bullet.mesh.position.distanceTo(enemy.mesh.position) <
+          bullet.radius + enemy.radius
+        ) {
+          scene.remove(bullet.mesh);
+          disposeObject3D(bullet.mesh);
+          bullets.splice(i, 1);
+
+          enemy.hp -= bullet.damage;
+          enemy.hitFlash = 1;
+          if (enemy.hp <= 0) {
+            removeEnemy(enemy);
+          }
+          break;
+        }
+      }
+    }
+
+    // Player vs obstacles
+    if (invulnerable <= 0) {
+      for (let i = obstacles.length - 1; i >= 0; i -= 1) {
+        const obstacle = obstacles[i];
+        if (
+          shipWorldPos.distanceTo(obstacle.mesh.position) <
+          shipRadius + obstacle.radius
+        ) {
+          takeDamage(20, obstacle.mesh.position);
+          spawnBurst(obstacle.mesh.position, 0xaaaaaa);
+          scene.remove(obstacle.mesh);
+          disposeObject3D(obstacle.mesh);
+          obstacles.splice(i, 1);
+        }
+      }
+    }
+
+    // Player vs enemy ships
+    if (invulnerable <= 0) {
+      for (let i = enemyShips.length - 1; i >= 0; i -= 1) {
+        const enemy = enemyShips[i];
+        if (
+          shipWorldPos.distanceTo(enemy.mesh.position) <
+          shipRadius + enemy.radius
+        ) {
+          takeDamage(30, enemy.mesh.position);
+          removeEnemy(enemy);
+        }
+      }
+    }
+
+    // Player vs enemy bullets
+    if (invulnerable <= 0) {
+      for (let i = enemyBullets.length - 1; i >= 0; i -= 1) {
+        const bullet = enemyBullets[i];
+        if (
+          shipWorldPos.distanceTo(bullet.mesh.position) <
+          shipRadius + bullet.radius
+        ) {
+          takeDamage(bullet.damage, bullet.mesh.position);
+          scene.remove(bullet.mesh);
+          disposeObject3D(bullet.mesh);
+          enemyBullets.splice(i, 1);
+        }
+      }
+    }
+
+    // Player vs power-ups
+    for (let i = powerUps.length - 1; i >= 0; i -= 1) {
+      const powerUp = powerUps[i];
+      if (
+        shipWorldPos.distanceTo(powerUp.mesh.position) <
+        shipRadius + powerUp.radius
+      ) {
+        collectPowerUp(powerUp);
+      }
+    }
+
+    // Invulnerability timer
+    if (invulnerable > 0) {
+      invulnerable -= delta;
+      const blinkOn = Math.floor(now * 20) % 2 === 0;
+      ship.visible = blinkOn;
+    } else {
+      ship.visible = true;
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  function takeDamage(amount: number, impactPosition: THREE.Vector3) {
+    if (invulnerable > 0) return;
+    hud.shield = Math.max(0, hud.shield - amount);
+
+    // Screen shake effect
+    const shakeIntensity = amount >= 30 ? 0.16 : 0.1;
+    const originalPosition = camera.position.clone();
+    camera.position.x += (Math.random() - 0.5) * shakeIntensity;
+    camera.position.y += (Math.random() - 0.5) * shakeIntensity;
+
+    // Reset position after a frame
+    setTimeout(() => {
+      camera.position.copy(originalPosition);
+    }, 50);
+
+    if (hud.shield <= 0) {
+      hud.lives = Math.max(0, hud.lives - 1);
+      if (hud.lives <= 0) {
+        gameOver = true;
+        hud.gameOver = true;
+        hud.shield = 0;
+        ship.visible = false;
+        spawnBurst(ship.position, 0xff7a4a);
+      } else {
+        hud.shield = 100;
+        invulnerable = 1.05;
+      }
+    }
+
+    spawnBurst(impactPosition, 0xff4d4d);
+    return true;
   }
 
   function handleHit(obstacle: Obstacle) {
@@ -1619,6 +2180,12 @@ export function startLevel2(
       dashQueued = true;
       return;
     }
+    if (event.code === "Space") {
+      if (blackHoleActive) {
+        boostQueued = true;
+      }
+      return;
+    }
     keys.add(event.code);
   }
 
@@ -1629,541 +2196,12 @@ export function startLevel2(
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
 
-  let frameId = 0;
-  const clock = new THREE.Clock();
-  let starTwinkleTime = 0;
-
-  const cameraOffset = new THREE.Vector3(0, 3.7, 10.8);
+  let lastTime = performance.now() / 1000;
+  let animationFrameId: number;
 
   function animate() {
-    const delta = clock.getDelta();
-    const elapsed = clock.elapsedTime;
-    starTwinkleTime += delta;
-
-    frameId = window.requestAnimationFrame(animate);
-
-    if (stageComplete || gameOver || paused) {
-      updateHud(elapsed);
-      renderer.render(scene, camera);
-      return;
-    }
-
-    // Update star twinkle effect
-    if (starTwinkleTime > 0.1) {
-      const brightStarAttr = midStars.geometry.getAttribute("color") as THREE.BufferAttribute;
-      for (let i = 0; i < midStarCount; i += 1) {
-        if (Math.random() < 0.05) { // 5% chance to twinkle each frame
-          const i3 = i * 3;
-          const shimmer = 0.82 + Math.random() * 0.22;
-          brightStarAttr.array[i3] = midStarBaseColors[i3] * shimmer;
-          brightStarAttr.array[i3 + 1] = midStarBaseColors[i3 + 1] * shimmer;
-          brightStarAttr.array[i3 + 2] = midStarBaseColors[i3 + 2] * shimmer;
-        }
-      }
-      brightStarAttr.needsUpdate = true;
-      starTwinkleTime = 0;
-    }
-
-    const moveSpeed = 8.6;
-    let isMoving = false;
-    let moveX = 0;
-    let moveY = 0;
-
-    if (keys.has("KeyA") || keys.has("ArrowLeft")) moveX -= 1;
-    if (keys.has("KeyD") || keys.has("ArrowRight")) moveX += 1;
-    if (keys.has("KeyW") || keys.has("ArrowUp")) moveY += 1;
-    if (keys.has("KeyS") || keys.has("ArrowDown")) moveY -= 1;
-
-    if (moveX !== 0 || moveY !== 0) {
-      const length = Math.hypot(moveX, moveY);
-      const normX = moveX / length;
-      const normY = moveY / length;
-      ship.position.x += normX * moveSpeed * delta;
-      ship.position.y += normY * moveSpeed * delta;
-      lastMoveDir.set(normX, normY);
-      isMoving = true;
-    }
-
-    if (gravityActive) {
-      ship.position.y += GRAVITY_PULL_STRENGTH * delta;
-    } else {
-      const shear = Math.sin(elapsed * 0.6) * SHEAR_STRENGTH;
-      ship.position.x += shear * delta;
-    }
-
-    dashCooldown = Math.max(0, dashCooldown - delta);
-    if (dashQueued && dashCooldown > 0) {
-      dashQueued = false;
-    }
-    if (dashQueued && dashCooldown <= 0) {
-      dashQueued = false;
-      dashActive = DASH_DURATION;
-      dashCooldown = DASH_COOLDOWN;
-      dashDirection.copy(lastMoveDir);
-      if (dashDirection.lengthSq() === 0) {
-        dashDirection.set(1, 0);
-      }
-    }
-
-    if (dashActive > 0) {
-      dashActive -= delta;
-      ship.position.x += dashDirection.x * DASH_SPEED * delta;
-      ship.position.y += dashDirection.y * DASH_SPEED * delta;
-      isMoving = true;
-    }
-
-    ship.position.x = THREE.MathUtils.clamp(ship.position.x, -playfieldX, playfieldX);
-    ship.position.y = THREE.MathUtils.clamp(ship.position.y, -playfieldY, playfieldY);
-
-    // Enhance engine glow when moving
-    if (isMoving) {
-      const thrustIntensity = Math.sin(elapsed * 20) * 0.2 + 0.8;
-      leftPod.material.emissiveIntensity = thrustIntensity;
-      rightPod.material.emissiveIntensity = thrustIntensity;
-    } else {
-      leftPod.material.emissiveIntensity = 0.5;
-      rightPod.material.emissiveIntensity = 0.5;
-    }
-
-    const shotCooldown =
-      hud.weaponLevel === 3 ? 0.12 : hud.weaponLevel === 2 ? 0.16 : 0.2;
-    const wantsFire = keys.has("Space") || keys.has("KeyF");
-    let firedThisFrame = false;
-
-    if (!heatOverheated && wantsFire && elapsed - lastShot > shotCooldown) {
-      spawnBullet();
-      lastShot = elapsed;
-      heat = Math.min(HEAT_MAX, heat + HEAT_PER_SHOT);
-      firedThisFrame = true;
-      if (heat >= HEAT_MAX) {
-        heatOverheated = true;
-        overheatCooldown = 0;
-      }
-    }
-
-    if (heatOverheated) {
-      overheatCooldown += delta;
-      if (overheatCooldown >= OVERHEAT_RESET_TIME) {
-        heat = 0;
-        heatOverheated = false;
-        overheatCooldown = 0;
-      }
-    } else if (!firedThisFrame) {
-      heat = Math.max(0, heat - HEAT_COOL_RATE * delta);
-    }
-
-    if (gravityActive) {
-      gravityTimer -= delta;
-      if (gravityTimer <= 0) {
-        gravityActive = false;
-        gravityCooldown = THREE.MathUtils.randFloat(
-          GRAVITY_EVENT_MIN_COOLDOWN,
-          GRAVITY_EVENT_MAX_COOLDOWN,
-        );
-      }
-    } else {
-      gravityCooldown -= delta;
-      if (gravityCooldown <= 0) {
-        gravityActive = true;
-        gravityTimer = GRAVITY_EVENT_DURATION;
-        clearEnemySquadron();
-      }
-    }
-
-    if (!finalBossSpawned) {
-      planet.position.z += delta * 3.5;
-      if (planet.position.z >= FINAL_BOSS_TRIGGER_Z) {
-        planet.position.z = FINAL_BOSS_TRIGGER_Z;
-        spawnFinalBoss();
-        spawnTimer = 1.1;
-        powerSpawnTimer = Math.min(powerSpawnTimer, 3.0);
-      }
-    } else if (!bossDefeated) {
-      planet.position.z = FINAL_BOSS_TRIGGER_Z;
-    } else {
-      planet.position.z += delta * 1.8;
-    }
-    planetGlow.position.copy(planet.position);
-
-    if (bossVictoryTimer > 0) {
-      bossVictoryTimer -= delta;
-      if (bossVictoryTimer <= 0) {
-        stageComplete = true;
-        hud.stageComplete = true;
-      }
-    }
-
-    if (bossDefeated && planet.position.z > -12) {
-      stageComplete = true;
-      hud.stageComplete = true;
-    }
-
-    powerSpawnTimer -= delta;
-    if (powerSpawnTimer <= 0 && !bossDefeated) {
-      spawnPowerUp({
-        z: finalBoss ? -48 : -116,
-        speed: finalBoss ? 5.15 : 5.9,
-      });
-      powerSpawnTimer = finalBoss
-        ? THREE.MathUtils.randFloat(7.0, 9.0)
-        : THREE.MathUtils.randFloat(10.0, 14.0);
-    }
-
-    spawnTimer -= delta;
-    if (finalBoss) {
-      if (spawnTimer <= 0) {
-        spawnObstacle({
-          forcedType: Math.random() < 0.34 ? "shard" : Math.random() < 0.18 ? "ring" : "asteroid",
-          z: -64,
-          speedMultiplier: 0.88,
-          scaleMultiplier: 0.76,
-        });
-        spawnTimer = THREE.MathUtils.randFloat(1.35, 2.05);
-      }
-    } else {
-      const spawnInterval = Math.max(0.42, 0.9 - hud.score / 1700);
-      if (spawnTimer <= 0) {
-        spawnObstacle();
-        spawnTimer = spawnInterval;
-      }
-
-      sideObstacleTimer -= delta;
-      if (sideObstacleTimer <= 0) {
-        spawnCrossingObstacle();
-        sideObstacleTimer = THREE.MathUtils.randFloat(1.1, 1.75);
-      }
-
-      if (!gravityActive) {
-        enemySpawnTimer -= delta;
-        const maxEnemyShips = hud.score > 620 ? 8 : hud.score > 250 ? 7 : 5;
-        if (enemySpawnTimer <= 0) {
-          if (enemyShips.length < maxEnemyShips) {
-            spawnEnemyShip();
-            enemySpawnTimer = THREE.MathUtils.randFloat(0.85, 1.45);
-          } else {
-            enemySpawnTimer = 0.45;
-          }
-        }
-      }
-    }
-
-    for (const obstacle of obstacles) {
-      obstacle.mesh.position.z += obstacle.speed * delta;
-      obstacle.mesh.position.x += obstacle.velocityX * delta;
-      obstacle.mesh.position.y += obstacle.velocityY * delta;
-      obstacle.mesh.position.x += Math.sin(elapsed * obstacle.wobbleSpeed + obstacle.wobblePhase) *
-        obstacle.wobbleAmount *
-        delta;
-      obstacle.mesh.position.y += Math.cos(elapsed * obstacle.wobbleSpeed + obstacle.wobblePhase) *
-        obstacle.wobbleAmount *
-        0.7 *
-        delta;
-      obstacle.mesh.rotation.x += delta * 0.6;
-      obstacle.mesh.rotation.y += delta * 0.8;
-
-      if (obstacle.hitFlash > 0) {
-        obstacle.hitFlash -= delta;
-        if (obstacle.hitFlash <= 0) {
-          if (obstacle.mesh.material instanceof THREE.MeshStandardMaterial) {
-            obstacle.mesh.material.color.copy(obstacle.baseColor);
-          }
-        }
-      }
-    }
-
-    for (let i = powerUps.length - 1; i >= 0; i -= 1) {
-      const powerUp = powerUps[i];
-      powerUp.mesh.position.z += powerUp.speed * delta;
-      powerUp.mesh.position.x += powerUp.velocityX * delta;
-      powerUp.mesh.position.y += powerUp.velocityY * delta;
-      powerUp.mesh.rotation.x += powerUp.rotationSpeed * delta;
-      powerUp.mesh.rotation.y -= powerUp.rotationSpeed * 0.72 * delta;
-      const pulse = 1 + Math.sin(elapsed * 5.4 + powerUp.phase) * 0.1;
-      powerUp.mesh.scale.setScalar(pulse);
-
-      if (powerUp.mesh.position.z > 14) {
-        removePowerUp(powerUp);
-        continue;
-      }
-
-      if (
-        ship.position.distanceTo(powerUp.mesh.position) <
-        shipRadius + powerUp.radius
-      ) {
-        collectPowerUp(powerUp);
-      }
-    }
-
-    if (finalBoss) {
-      const boss = finalBoss;
-      boss.arrival = Math.min(1, boss.arrival + delta * 0.34);
-      const easedArrival = THREE.MathUtils.smootherstep(boss.arrival, 0, 1);
-      boss.mesh.position.z = THREE.MathUtils.lerp(
-        boss.entryZ,
-        boss.targetZ,
-        easedArrival,
-      );
-      boss.mesh.position.x = Math.sin(elapsed * 0.52 + boss.phase) * 3.25;
-      boss.mesh.position.y = 2.7 + Math.cos(elapsed * 0.7 + boss.phase) * 1.05;
-      boss.mesh.rotation.z = Math.sin(elapsed * 0.5 + boss.phase) * 0.08;
-      boss.mesh.rotation.y = Math.sin(elapsed * 0.38 + boss.phase) * 0.04;
-
-      boss.fireCooldown -= delta;
-      if (boss.arrival > 0.62 && boss.fireCooldown <= 0) {
-        fireBossVolley(boss);
-        boss.fireCooldown = THREE.MathUtils.randFloat(0.48, 0.8);
-      }
-
-      if (boss.hitFlash > 0) {
-        boss.hitFlash -= delta;
-        boss.mesh.scale.setScalar(boss.hitFlash > 0 ? 1.04 : 1);
-      }
-    }
-
-    for (const enemy of enemyShips) {
-      enemy.arrival = Math.min(1, enemy.arrival + delta * enemy.approachSpeed);
-      const easedArrival = THREE.MathUtils.smootherstep(enemy.arrival, 0, 1);
-      enemy.mesh.position.z = THREE.MathUtils.lerp(
-        enemy.entryZ,
-        enemy.targetZ,
-        easedArrival,
-      );
-      enemy.mesh.position.x =
-        THREE.MathUtils.lerp(enemy.entryX, enemy.baseX, easedArrival) +
-        Math.sin(elapsed * enemy.strafeSpeed + enemy.phase) *
-        enemy.strafeAmplitude;
-      enemy.mesh.position.y =
-        THREE.MathUtils.lerp(enemy.entryY, enemy.baseY, easedArrival) +
-        Math.cos(elapsed * enemy.bobSpeed + enemy.phase) * enemy.bobAmplitude;
-      enemy.mesh.rotation.z =
-        -Math.sin(elapsed * enemy.strafeSpeed + enemy.phase) * 0.22;
-
-      enemy.fireCooldown -= delta;
-      if (
-        enemy.arrival > 0.28 &&
-        enemy.fireCooldown <= 0
-      ) {
-        spawnEnemyBullet(enemy);
-        enemy.fireCooldown = THREE.MathUtils.randFloat(0.72, 1.14);
-      }
-
-      if (enemy.hitFlash > 0) {
-        enemy.hitFlash -= delta;
-        const scale = enemy.hitFlash > 0 ? 1.08 : 1;
-        enemy.mesh.scale.setScalar(scale);
-      }
-    }
-
-    for (const bullet of bullets) {
-      bullet.mesh.position.z -= bullet.speed * delta;
-    }
-
-    for (const enemyBullet of enemyBullets) {
-      enemyBullet.mesh.position.addScaledVector(enemyBullet.velocity, delta);
-    }
-
-    for (const burst of bursts) {
-      burst.life -= delta;
-      const positions = (burst.points.geometry.getAttribute(
-        "position",
-      ) as THREE.BufferAttribute).array as Float32Array;
-      for (let i = 0; i < positions.length; i += 3) {
-        positions[i] += burst.velocities[i] * delta;
-        positions[i + 1] += burst.velocities[i + 1] * delta;
-        positions[i + 2] += burst.velocities[i + 2] * delta;
-      }
-      // Fade out effect
-      (burst.points.material as THREE.PointsMaterial).opacity = Math.max(
-        0,
-        burst.life,
-      );
-      burst.points.geometry.attributes.position.needsUpdate = true;
-    }
-
-    for (let i = bursts.length - 1; i >= 0; i -= 1) {
-      if (bursts[i].life <= 0) {
-        scene.remove(bursts[i].points);
-        bursts[i].points.geometry.dispose();
-        (bursts[i].points.material as THREE.PointsMaterial).dispose();
-        bursts.splice(i, 1);
-      }
-    }
-
-    for (let i = bullets.length - 1; i >= 0; i -= 1) {
-      const bullet = bullets[i];
-      // Get the position from the group
-      const bulletPosition = bullet.mesh.position;
-
-      if (bulletPosition.z < -200) {
-        scene.remove(bullet.mesh);
-        disposeObject3D(bullet.mesh);
-        bullets.splice(i, 1);
-        continue;
-      }
-
-      let bulletConsumed = false;
-
-      if (
-        finalBoss &&
-        finalBoss.arrival > 0.42 &&
-        bulletPosition.distanceTo(finalBoss.mesh.position) <
-        bullet.radius + finalBoss.radius
-      ) {
-        scene.remove(bullet.mesh);
-        disposeObject3D(bullet.mesh);
-        bullets.splice(i, 1);
-        handleBossHit(finalBoss, bullet.damage);
-        bulletConsumed = true;
-      }
-
-      if (bulletConsumed) continue;
-
-      for (let j = enemyShips.length - 1; j >= 0; j -= 1) {
-        const enemy = enemyShips[j];
-        if (
-          bulletPosition.distanceTo(enemy.mesh.position) <
-          bullet.radius + enemy.radius
-        ) {
-          scene.remove(bullet.mesh);
-          disposeObject3D(bullet.mesh);
-          bullets.splice(i, 1);
-          handleEnemyHit(enemy);
-          bulletConsumed = true;
-          break;
-        }
-      }
-
-      if (bulletConsumed) continue;
-
-      for (let j = obstacles.length - 1; j >= 0; j -= 1) {
-        const obstacle = obstacles[j];
-        if (
-          bulletPosition.distanceTo(obstacle.mesh.position) <
-          bullet.radius + obstacle.radius
-        ) {
-          scene.remove(bullet.mesh);
-          disposeObject3D(bullet.mesh);
-          bullets.splice(i, 1);
-          handleHit(obstacle);
-          break;
-        }
-      }
-    }
-
-    for (let i = obstacles.length - 1; i >= 0; i -= 1) {
-      const obstacle = obstacles[i];
-      if (obstacle.mesh.position.z > 14) {
-        scene.remove(obstacle.mesh);
-        disposeObject3D(obstacle.mesh);
-        obstacles.splice(i, 1);
-        continue;
-      }
-
-      if (
-        ship.position.distanceTo(obstacle.mesh.position) <
-        shipRadius + obstacle.radius
-      ) {
-        handleObstacleCollision(obstacle);
-      }
-    }
-
-    for (let i = enemyShips.length - 1; i >= 0; i -= 1) {
-      const enemy = enemyShips[i];
-      if (enemy.mesh.position.z > 14) {
-        scene.remove(enemy.mesh);
-        disposeObject3D(enemy.mesh);
-        enemyShips.splice(i, 1);
-        continue;
-      }
-
-      if (
-        ship.position.distanceTo(enemy.mesh.position) <
-        shipRadius + enemy.radius
-      ) {
-        const damaged = damagePlayer(42, enemy.mesh.position);
-        if (!damaged) {
-          spawnBurst(enemy.mesh.position, 0xff6a42);
-        }
-        scene.remove(enemy.mesh);
-        disposeObject3D(enemy.mesh);
-        enemyShips.splice(i, 1);
-      }
-    }
-
-    for (let i = enemyBullets.length - 1; i >= 0; i -= 1) {
-      const enemyBullet = enemyBullets[i];
-      const bulletPosition = enemyBullet.mesh.position;
-
-      if (
-        bulletPosition.z > 18 ||
-        bulletPosition.z < -220 ||
-        Math.abs(bulletPosition.x) > 24 ||
-        Math.abs(bulletPosition.y) > 16
-      ) {
-        scene.remove(enemyBullet.mesh);
-        disposeObject3D(enemyBullet.mesh);
-        enemyBullets.splice(i, 1);
-        continue;
-      }
-
-      if (
-        ship.position.distanceTo(bulletPosition) <
-        shipRadius + enemyBullet.radius
-      ) {
-        const damaged = damagePlayer(enemyBullet.damage, bulletPosition);
-        if (!damaged) {
-          spawnBurst(bulletPosition, 0xff6a42);
-        }
-        scene.remove(enemyBullet.mesh);
-        disposeObject3D(enemyBullet.mesh);
-        enemyBullets.splice(i, 1);
-      }
-    }
-
-    // Update ship flashing effect when hit
-    if (flashEffect > 0) {
-      flashEffect -= delta;
-      const intensity = Math.abs(Math.sin(flashEffect * 15)) * 0.8;
-
-      // Apply red tint to ship materials when flashing
-      ship.traverse((child) => {
-        if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
-          child.material.emissive = new THREE.Color(intensity, intensity * 0.2, intensity * 0.2);
-        }
-      });
-    } else if (flashEffect < 0) {
-      // Reset ship materials to normal
-      flashEffect = 0;
-      for (const [material, emissive] of shipMaterialEmissives) {
-        material.emissive.copy(emissive);
-      }
-    }
-
-    // Handle invulnerability flashing effect
-    if (invulnerable > 0) {
-      invulnerable -= delta;
-      // Ship already flashing from hit effect
-    } else {
-      invulnerable = 0;
-    }
-
-    // Update score and HUD elements
-    hud.score += delta * 10;
-
-    // Pulsing cockpit effect
-    const pulse = Math.sin(elapsed * 3) * 0.2 + 0.8;
-    cockpitMaterial.emissiveIntensity = 0.7 * pulse;
-    cockpitMaterial.opacity = 0.85 + 0.1 * pulse;
-    cockpitMaterial.needsUpdate = true;
-    (trailMaterial.uniforms.uTime.value as number) = elapsed;
-
-    // Smoother camera following with better offset calculation
-    const targetPosition = tempVector.copy(ship.position).add(cameraOffset);
-    camera.position.lerp(targetPosition, 0.1); // Slower lerp for smoother motion
-    camera.lookAt(ship.position.x, ship.position.y, ship.position.z - 1);
-
-    updateHud(elapsed);
-    renderer.render(scene, camera);
+    animationFrameId = requestAnimationFrame(animate);
+    update();
   }
 
   animate();
@@ -2176,45 +2214,27 @@ export function startLevel2(
     camera.updateProjectionMatrix();
   }
 
-  function cleanup() {
-    window.cancelAnimationFrame(frameId);
-    window.removeEventListener("keydown", onKeyDown);
-    window.removeEventListener("keyup", onKeyUp);
-    renderer.dispose();
-    scene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((mat) => mat.dispose());
-        } else {
-          obj.material.dispose();
-        }
-      }
-    });
-    // Dispose of all geometries and materials we've created
-    distantStars.geometry.dispose();
-    (distantStars.material as THREE.PointsMaterial).dispose();
-    midStars.geometry.dispose();
-    (midStars.material as THREE.PointsMaterial).dispose();
-    starTexture?.dispose();
-    for (const sprite of nebulaSprites) {
-      (sprite.material as THREE.SpriteMaterial).dispose();
-    }
-    for (const texture of nebulaTextures) {
-      texture?.dispose();
-    }
-    nebula.geometry.dispose();
-    (nebula.material as THREE.MeshBasicMaterial).dispose();
-    planet.geometry.dispose();
-    planetGlow.geometry.dispose();
-    (planetGlow.material as THREE.ShaderMaterial).dispose();
-  }
-
   return {
     resize,
-    cleanup,
-    setPaused: (value: boolean) => {
-      paused = value;
+    cleanup() {
+      cancelAnimationFrame(animationFrameId);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      // Dispose all scene objects
+      scene.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.geometry.dispose();
+          if (Array.isArray(object.material)) {
+            object.material.forEach((mat) => mat.dispose());
+          } else {
+            object.material.dispose();
+          }
+        }
+      });
+      renderer.dispose();
+    },
+    setPaused(p: boolean) {
+      paused = p;
     },
   };
 }

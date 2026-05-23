@@ -10,7 +10,8 @@ const engineTrailVertex = `
 `;
 
 const engineTrailFragment = `
-  uniform float uTime;
+    uniform float uTime;
+    uniform float uPower;
   varying vec2 vUv;
 
   void main() {
@@ -25,7 +26,8 @@ const engineTrailFragment = `
     vec3 color = mix(color1, color2, combinedPulse * 0.7);
     color = mix(color, color3, coreGlow);
     float fade = smoothstep(1.0, 0.1, vUv.y);
-    float alpha = fade * (0.7 + 0.3 * combinedPulse) + coreGlow * 0.5;
+        float alpha = fade * (0.7 + 0.3 * combinedPulse) + coreGlow * 0.5;
+        alpha *= mix(0.55, 1.0, clamp(uPower, 0.0, 1.0));
     gl_FragColor = vec4(color, alpha);
   }
 `;
@@ -193,6 +195,7 @@ export function createPlayerShip(): PlayerShipRig {
         depthWrite: false,
         uniforms: {
             uTime: { value: 0 },
+            uPower: { value: 1 },
         },
         vertexShader: engineTrailVertex,
         fragmentShader: engineTrailFragment,

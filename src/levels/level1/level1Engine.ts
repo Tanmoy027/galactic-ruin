@@ -8,6 +8,8 @@ export type HudState = {
   score: number;
   weaponLevel: number;
   powerCores: number;
+  boosters: number;
+  boostersCollected: number;
   bossActive: boolean;
   bossHealth: number;
   bossMaxHealth: number;
@@ -87,6 +89,7 @@ type PowerUp = {
   velocityY: number;
   rotationSpeed: number;
   phase: number;
+  type: "power-core" | "booster";
 };
 
 type FinalBoss = {
@@ -105,6 +108,10 @@ type FinalBoss = {
 const MAX_WEAPON_LEVEL = 3;
 const FINAL_BOSS_MAX_HP = 165;
 const FINAL_BOSS_TRIGGER_Z = -12;
+const LEVEL1_BOOSTER_TOTAL = 4;
+const BOOSTERS_TOTAL_AVAILABLE = 8;
+const BOOSTER_STORAGE_KEY = "galacticRuinBoosters";
+const BOOSTER_COLLECTED_KEY = "galacticRuinBoostersCollected";
 
 const HUD_DEFAULT: HudState = {
   shield: 100,
@@ -112,6 +119,8 @@ const HUD_DEFAULT: HudState = {
   score: 0,
   weaponLevel: 1,
   powerCores: 0,
+  boosters: 0,
+  boostersCollected: 0,
   bossActive: false,
   bossHealth: 0,
   bossMaxHealth: FINAL_BOSS_MAX_HP,
@@ -432,6 +441,39 @@ export function startLevel1(
 
   const keys = new Set<string>();
   const hud: HudState = { ...HUD_DEFAULT };
+  const readStoredNumber = (key: string, fallback = 0) => {
+    try {
+      const value = window.localStorage.getItem(key);
+      if (value === null) return fallback;
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const writeStoredBoosters = (boosters: number, collected: number) => {
+    try {
+      window.localStorage.setItem(BOOSTER_STORAGE_KEY, String(boosters));
+      window.localStorage.setItem(
+        BOOSTER_COLLECTED_KEY,
+        String(collected),
+      );
+    } catch {
+      // Ignore storage errors in private mode.
+    }
+  };
+  const resetStoredBoosters = () => {
+    writeStoredBoosters(0, 0);
+  };
+  resetStoredBoosters();
+  hud.boosters = Math.min(
+    BOOSTERS_TOTAL_AVAILABLE,
+    readStoredNumber(BOOSTER_STORAGE_KEY, 0),
+  );
+  hud.boostersCollected = Math.min(
+    BOOSTERS_TOTAL_AVAILABLE,
+    readStoredNumber(BOOSTER_COLLECTED_KEY, 0),
+  );
   let lastHudPush = 0;
   let stageComplete = false;
   let gameOver = false;
@@ -443,6 +485,9 @@ export function startLevel1(
   let sideObstacleTimer = 1.65;
   let enemySpawnTimer = 0.82;
   let powerSpawnTimer = 6.8;
+  let boosterSpawnTimer = 4.5;
+  let boostersSpawned = 0;
+  let boostersReset = false;
   let lastShot = 0;
   let invulnerable = 0;
   let paused = false;
@@ -532,6 +577,7 @@ export function startLevel1(
     speed?: number;
     velocityX?: number;
     velocityY?: number;
+    type?: PowerUp["type"];
   };
 
   function spawnPowerUp({
@@ -542,43 +588,62 @@ export function startLevel1(
     speed = 6,
     velocityX = THREE.MathUtils.randFloatSpread(0.28),
     velocityY = THREE.MathUtils.randFloatSpread(0.22),
+    type = "power-core",
   }: SpawnPowerUpOptions = {}) {
     const powerCore = new THREE.Group();
 
-    const coreMaterial = new THREE.MeshStandardMaterial({
-      color: 0x71fff1,
-      emissive: 0x22d6ff,
-      emissiveIntensity: 1.8,
-      roughness: 0.08,
-      metalness: 0.35,
-    });
-    const ringMaterial = new THREE.MeshStandardMaterial({
-      color: 0xfff1a6,
-      emissive: 0xffb441,
-      emissiveIntensity: 1.25,
-      roughness: 0.18,
-      metalness: 0.7,
-    });
+    if (type === "power-core") {
+      const coreMaterial = new THREE.MeshStandardMaterial({
+        color: 0x71fff1,
+        emissive: 0x22d6ff,
+        emissiveIntensity: 1.8,
+        roughness: 0.08,
+        metalness: 0.35,
+      });
+      const ringMaterial = new THREE.MeshStandardMaterial({
+        color: 0xfff1a6,
+        emissive: 0xffb441,
+        emissiveIntensity: 1.25,
+        roughness: 0.18,
+        metalness: 0.7,
+      });
 
-    const core = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.42, 1),
-      coreMaterial,
-    );
-    powerCore.add(core);
+      const core = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(0.42, 1),
+        coreMaterial,
+      );
+      powerCore.add(core);
 
-    const ringA = new THREE.Mesh(
-      new THREE.TorusGeometry(0.72, 0.055, 8, 36),
-      ringMaterial,
-    );
-    ringA.rotation.x = Math.PI / 2;
-    powerCore.add(ringA);
+      const ringA = new THREE.Mesh(
+        new THREE.TorusGeometry(0.72, 0.055, 8, 36),
+        ringMaterial,
+      );
+      ringA.rotation.x = Math.PI / 2;
+      powerCore.add(ringA);
 
-    const ringB = ringA.clone();
-    ringB.rotation.set(Math.PI / 2, Math.PI / 2, 0);
-    powerCore.add(ringB);
+      const ringB = ringA.clone();
+      ringB.rotation.set(Math.PI / 2, Math.PI / 2, 0);
+      powerCore.add(ringB);
 
-    const glow = new THREE.PointLight(0x6cf6ff, 2.4, 16);
-    powerCore.add(glow);
+      const glow = new THREE.PointLight(0x6cf6ff, 2.4, 16);
+      powerCore.add(glow);
+    } else {
+      const boosterMaterial = new THREE.MeshStandardMaterial({
+        color: 0xff3b3b,
+        emissive: 0xff1a1a,
+        emissiveIntensity: 2.4,
+        roughness: 0.2,
+        metalness: 0.5,
+      });
+      const booster = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.85, 0),
+        boosterMaterial,
+      );
+      booster.scale.set(1.2, 1.2, 1.2);
+      booster.rotation.x = Math.random() * Math.PI;
+      booster.rotation.y = Math.random() * Math.PI;
+      powerCore.add(booster);
+    }
 
     powerCore.position.copy(
       position ??
@@ -589,14 +654,16 @@ export function startLevel1(
       ),
     );
 
+    const radius = type === "booster" ? 1.35 : 1.05;
     powerUps.push({
       mesh: powerCore,
-      radius: 1.05,
+      radius,
       speed,
       velocityX,
       velocityY,
       rotationSpeed: THREE.MathUtils.randFloat(1.8, 3.1),
       phase: Math.random() * Math.PI * 2,
+      type,
     });
     scene.add(powerCore);
   }
@@ -611,13 +678,25 @@ export function startLevel1(
     const pickupPosition = powerUp.mesh.position.clone();
     removePowerUp(powerUp);
 
-    hud.powerCores += 1;
-    if (hud.weaponLevel < MAX_WEAPON_LEVEL) {
-      hud.weaponLevel += 1;
-      hud.score += 140;
+    if (powerUp.type === "power-core") {
+      hud.powerCores += 1;
+      if (hud.weaponLevel < MAX_WEAPON_LEVEL) {
+        hud.weaponLevel += 1;
+        hud.score += 140;
+      } else {
+        hud.shield = Math.min(100, hud.shield + 12);
+        hud.score += 90;
+      }
     } else {
-      hud.shield = Math.min(100, hud.shield + 12);
-      hud.score += 90;
+      const nextBoosters = Math.min(BOOSTERS_TOTAL_AVAILABLE, hud.boosters + 1);
+      const nextCollected = Math.min(
+        BOOSTERS_TOTAL_AVAILABLE,
+        hud.boostersCollected + 1,
+      );
+      hud.boosters = nextBoosters;
+      hud.boostersCollected = nextCollected;
+      writeStoredBoosters(nextBoosters, nextCollected);
+      hud.score += 50;
     }
 
     spawnBurst(pickupPosition, 0x6cf6ff);
@@ -636,6 +715,15 @@ export function startLevel1(
         velocityY: 0,
       });
     });
+  }
+
+  function spawnBooster(options: SpawnPowerUpOptions = {}) {
+    if (boostersSpawned >= LEVEL1_BOOSTER_TOTAL) return;
+    spawnPowerUp({
+      ...options,
+      type: "booster",
+    });
+    boostersSpawned += 1;
   }
 
   type SpawnObstacleOptions = {
@@ -1592,6 +1680,11 @@ export function startLevel1(
 
     frameId = window.requestAnimationFrame(animate);
 
+    if (gameOver && !boostersReset) {
+      resetStoredBoosters();
+      boostersReset = true;
+    }
+
     if (stageComplete || gameOver || paused) {
       updateHud(elapsed);
       renderer.render(scene, camera);
@@ -1691,6 +1784,15 @@ export function startLevel1(
       powerSpawnTimer = finalBoss
         ? THREE.MathUtils.randFloat(5.8, 7.4)
         : THREE.MathUtils.randFloat(8.5, 12);
+    }
+
+    boosterSpawnTimer -= delta;
+    if (boosterSpawnTimer <= 0 && boostersSpawned < LEVEL1_BOOSTER_TOTAL) {
+      spawnBooster({
+        z: finalBoss ? -52 : -122,
+        speed: finalBoss ? 5.1 : 5.7,
+      });
+      boosterSpawnTimer = THREE.MathUtils.randFloat(6.5, 10.5);
     }
 
     spawnTimer -= delta;
