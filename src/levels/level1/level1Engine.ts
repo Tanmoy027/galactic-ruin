@@ -370,43 +370,164 @@ export function startLevel1(
 
   scene.add(ship);
 
-  // Create a more realistic planet with cloud layers
-  const planetGeometry = new THREE.SphereGeometry(10, 128, 128);
+  // Helper to generate planet canvas texture
+  function createPlanetTexture(isLevel2 = false) {
+    const width = 512;
+    const height = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
 
-  // Create more natural surface features using Perlin-like noise
-  const planetVertices = planetGeometry.attributes.position.array;
+    const imgData = ctx.createImageData(width, height);
+    const data = imgData.data;
 
-  for (let i = 0; i < planetVertices.length; i += 3) {
-    // Simple noise function for terrain
-    const x = planetVertices[i];
-    const y = planetVertices[i + 1];
-    const z = planetVertices[i + 2];
+    for (let y = 0; y < height; y++) {
+      const theta = (y / height) * Math.PI;
+      const sinTheta = Math.sin(theta);
+      const cosTheta = Math.cos(theta);
 
-    // Normalize position
-    const len = Math.sqrt(x * x + y * y + z * z);
-    const nx = x / len;
-    const ny = y / len;
-    const nz = z / len;
+      for (let x = 0; x < width; x++) {
+        const phi = (x / width) * Math.PI * 2;
+        const nx = sinTheta * Math.cos(phi);
+        const ny = cosTheta;
+        const nz = sinTheta * Math.sin(phi);
 
-    // Create continents with smoother variations
-    const noise = 0.5 * (Math.sin(nx * 5) * Math.cos(ny * 3) +
-      Math.sin(ny * 7) * Math.cos(nz * 4) +
-      Math.sin(nz * 6) * Math.cos(nx * 2)) / 3;
+        let val = 0;
+        val += 0.5 * Math.sin(nx * 4.2 + 1.2) * Math.cos(ny * 3.1 + 0.5);
+        val += 0.3 * Math.sin(ny * 9.5 + 2.1) * Math.cos(nz * 8.4 + 1.1);
+        val += 0.15 * Math.sin(nz * 18.2 + 0.3) * Math.cos(nx * 17.5 + 2.7);
+        val += 0.05 * Math.sin(nx * 36.1 + 1.9) * Math.cos(ny * 34.2 + 0.8);
+        val = (val + 1) / 2; // [0, 1]
 
-    // Apply displacement
-    const displacement = 0.3 + noise * 0.2;
-    planetVertices[i] = nx * (10 + displacement);
-    planetVertices[i + 1] = ny * (10 + displacement);
-    planetVertices[i + 2] = nz * (10 + displacement);
+        let r = 0, g = 0, b = 0;
+        if (!isLevel2) {
+          const isPole = Math.abs(cosTheta) > 0.84;
+          if (isPole && val > 0.34) {
+            r = 245; g = 248; b = 255;
+          } else if (val < 0.46) {
+            const t = val / 0.46;
+            r = Math.floor(12 + t * 18);
+            g = Math.floor(32 + t * 48);
+            b = Math.floor(100 + t * 75);
+          } else if (val < 0.49) {
+            const t = (val - 0.46) / 0.03;
+            r = Math.floor(215 + t * 20);
+            g = Math.floor(195 + t * 20);
+            b = Math.floor(145 + t * 15);
+          } else if (val < 0.70) {
+            const t = (val - 0.49) / 0.21;
+            r = Math.floor(35 + t * 35);
+            g = Math.floor(120 - t * 50);
+            b = Math.floor(45 - t * 15);
+          } else {
+            const t = (val - 0.70) / 0.30;
+            r = Math.floor(85 + t * 115);
+            g = Math.floor(60 + t * 120);
+            b = Math.floor(45 + t * 135);
+          }
+        } else {
+          if (val < 0.43) {
+            const t = val / 0.43;
+            r = 255;
+            g = Math.floor(42 + t * 90);
+            b = Math.floor(8 + t * 16);
+          } else if (val < 0.46) {
+            const t = (val - 0.43) / 0.03;
+            r = Math.floor(190 - t * 110);
+            g = Math.floor(58 - t * 44);
+            b = Math.floor(18 - t * 12);
+          } else if (val < 0.76) {
+            const t = (val - 0.46) / 0.30;
+            r = Math.floor(20 + t * 14);
+            g = Math.floor(16 + t * 12);
+            b = Math.floor(22 + t * 12);
+          } else {
+            const t = (val - 0.76) / 0.24;
+            r = Math.floor(34 + t * 40);
+            g = Math.floor(28 + t * 26);
+            b = Math.floor(34 + t * 20);
+          }
+        }
+
+        const idx = (y * width + x) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = 255;
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    return texture;
   }
 
-  planetGeometry.computeVertexNormals();
+  function createCloudTexture(isLevel2 = false) {
+    const width = 512;
+    const height = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
 
-  // Create a more earth-like planet material
+    const imgData = ctx.createImageData(width, height);
+    const data = imgData.data;
+
+    for (let y = 0; y < height; y++) {
+      const theta = (y / height) * Math.PI;
+      const sinTheta = Math.sin(theta);
+      const cosTheta = Math.cos(theta);
+
+      for (let x = 0; x < width; x++) {
+        const phi = (x / width) * Math.PI * 2;
+        const nx = sinTheta * Math.cos(phi);
+        const ny = cosTheta;
+        const nz = sinTheta * Math.sin(phi);
+
+        let val = 0;
+        val += 0.5 * Math.sin(nx * 2.5 + 2.0) * Math.cos(ny * 1.5);
+        val += 0.3 * Math.sin(ny * 5.2 + 0.8) * Math.cos(nz * 4.4 + 1.2);
+        val += 0.2 * Math.sin(nz * 10.5) * Math.cos(nx * 9.8);
+        val = (val + 1) / 2; // [0, 1]
+
+        const opacity = val > 0.46 ? Math.min(255, Math.floor((val - 0.46) * 1.85 * 255)) : 0;
+
+        const idx = (y * width + x) * 4;
+        if (!isLevel2) {
+          data[idx] = 255;
+          data[idx + 1] = 255;
+          data[idx + 2] = 255;
+        } else {
+          data[idx] = 245;
+          data[idx + 1] = 155;
+          data[idx + 2] = 100;
+        }
+        data[idx + 3] = opacity;
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    return texture;
+  }
+
+  const planetTexture = createPlanetTexture(false);
+  const cloudTexture = createCloudTexture(false);
+
+  const planetGeometry = new THREE.SphereGeometry(10, 128, 128);
+
   const planetMaterial = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0.2, 0.3, 0.8),
-    roughness: 0.8,
-    metalness: 0.1,
+    map: planetTexture ?? undefined,
+    roughness: 0.82,
+    metalness: 0.05,
     flatShading: false,
   });
 
@@ -414,14 +535,13 @@ export function startLevel1(
   planet.position.set(0, -8, -220);
   scene.add(planet);
 
-  // Add cloud layer
   const cloudGeometry = new THREE.SphereGeometry(10.2, 128, 128);
   const cloudMaterial = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0.9, 0.9, 1.0),
+    map: cloudTexture ?? undefined,
     transparent: true,
-    opacity: 0.3,
-    roughness: 0.9,
-    metalness: 0.0,
+    opacity: 0.35,
+    roughness: 0.92,
+    metalness: 0.02,
   });
 
   const clouds = new THREE.Mesh(cloudGeometry, cloudMaterial);
@@ -488,6 +608,9 @@ export function startLevel1(
   let finalBoss: FinalBoss | null = null;
   let finalBossSpawned = false;
   let bossDefeated = false;
+  let bossExhaustCones: THREE.Mesh[] = [];
+  let bossShieldRing: THREE.Mesh | null = null;
+  let bossPatternIndex = 0;
   let bossVictoryTimer = 0;
   let spawnTimer = 0.46;
   let sideObstacleTimer = 1.65;
@@ -1310,10 +1433,33 @@ export function startLevel1(
     );
     shieldRing.rotation.x = Math.PI / 2;
     boss.add(shieldRing);
+    bossShieldRing = shieldRing;
 
     const threatLight = new THREE.PointLight(0xff3f8a, 6.5, 52);
     threatLight.position.set(0, 0.8, 1.8);
     boss.add(threatLight);
+
+    // Add three glowing engine exhaust cones at the rear of the boss
+    const engineGlowMaterial = new THREE.MeshBasicMaterial({
+      color: 0xff3b30,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const exhaustCones: THREE.Mesh[] = [];
+    const engineOffsets = [-1.45, 0, 1.45];
+    engineOffsets.forEach((xPos) => {
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(0.55, 1.8, 16),
+        engineGlowMaterial,
+      );
+      cone.rotation.x = Math.PI / 2;
+      cone.position.set(xPos, -0.22, -2.42);
+      boss.add(cone);
+      exhaustCones.push(cone);
+    });
+    bossExhaustCones = exhaustCones;
 
     boss.position.set(0, 2.7, -54);
     scene.add(boss);
@@ -1337,48 +1483,96 @@ export function startLevel1(
     spawnBurst(new THREE.Vector3(0, 2.7, -9.5), 0xff3f8a);
   }
 
-  function spawnBossBullet(boss: FinalBoss, spreadX: number, spreadY: number) {
+  function spawnBossBulletEx(options: {
+    boss: FinalBoss;
+    offsetX?: number;
+    offsetY?: number;
+    dirX?: number;
+    dirY?: number;
+    speed?: number;
+    radius?: number;
+    damage?: number;
+    color?: number;
+  }) {
+    const {
+      boss,
+      offsetX = 0,
+      offsetY = 0,
+      dirX,
+      dirY,
+      speed = 16.5,
+      radius = 0.22,
+      damage = 20,
+      color = 0xff3f8a,
+    } = options;
+
     const bullet = new THREE.Mesh(
-      new THREE.SphereGeometry(0.22, 14, 14),
+      new THREE.SphereGeometry(radius, 14, 14),
       new THREE.MeshStandardMaterial({
-        color: 0xff3f8a,
-        emissive: 0xff1f75,
-        emissiveIntensity: 1.7,
+        color,
+        emissive: color,
+        emissiveIntensity: radius > 0.4 ? 2.5 : 1.7,
         roughness: 0.12,
         metalness: 0.28,
       }),
     );
 
     bullet.position.copy(boss.mesh.position);
-    bullet.position.x += spreadX * 3.2;
-    bullet.position.y += 0.15 + spreadY * 1.2;
+    bullet.position.x += offsetX;
+    bullet.position.y += 0.15 + offsetY;
     bullet.position.z += 2.8;
 
-    enemyAimVector
-      .copy(ship.position)
-      .sub(bullet.position)
-      .normalize();
-    enemyAimVector.x += spreadX * 0.2;
-    enemyAimVector.y += spreadY * 0.16;
-    enemyAimVector.normalize().multiplyScalar(17.5);
+    let velocity = new THREE.Vector3();
+    if (dirX !== undefined && dirY !== undefined) {
+      velocity.set(dirX, dirY, 1.0).normalize().multiplyScalar(speed);
+    } else {
+      // Aim at player
+      velocity.copy(ship.position).sub(bullet.position).normalize();
+      velocity.x += offsetX * 0.08;
+      velocity.y += offsetY * 0.05;
+      velocity.normalize().multiplyScalar(speed);
+    }
 
     scene.add(bullet);
     enemyBullets.push({
       mesh: bullet,
-      velocity: enemyAimVector.clone(),
-      radius: 0.26,
-      damage: 20,
+      velocity,
+      radius: radius * 1.15,
+      damage,
     });
   }
 
   function fireBossVolley(boss: FinalBoss) {
-    [
-      { x: -0.58, y: 0.13 },
-      { x: -0.28, y: 0.05 },
-      { x: 0, y: 0 },
-      { x: 0.28, y: -0.05 },
-      { x: 0.58, y: -0.13 },
-    ].forEach(({ x, y }) => spawnBossBullet(boss, x, y));
+    [-0.58, -0.28, 0, 0.28, 0.58].forEach((x) => {
+      spawnBossBulletEx({ boss, offsetX: x * 3.2, offsetY: x * 0.4 });
+    });
+  }
+
+  function fireBossSpiral(boss: FinalBoss) {
+    const count = 6;
+    const timeFactor = performance.now() / 1000;
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + timeFactor * 0.5;
+      spawnBossBulletEx({
+        boss,
+        dirX: Math.cos(angle) * 0.48,
+        dirY: Math.sin(angle) * 0.48,
+        speed: 12.8,
+        radius: 0.19,
+        damage: 15,
+        color: 0xaa3fff,
+      });
+    }
+  }
+
+  function fireHeavyBlast(boss: FinalBoss) {
+    spawnBossBulletEx({
+      boss,
+      radius: 0.68,
+      damage: 42,
+      speed: 9.8,
+      color: 0xff3b30,
+    });
   }
 
   function defeatFinalBoss(boss: FinalBoss) {
@@ -1811,7 +2005,7 @@ export function startLevel1(
     }
 
     if (!finalBossSpawned) {
-      planet.position.z += delta * 3.5;
+      planet.position.z += delta * 3.5 * (boostActive ? 3.0 : 1.0);
       if (planet.position.z >= FINAL_BOSS_TRIGGER_Z) {
         planet.position.z = FINAL_BOSS_TRIGGER_Z;
         spawnFinalBoss();
@@ -1821,9 +2015,13 @@ export function startLevel1(
     } else if (!bossDefeated) {
       planet.position.z = FINAL_BOSS_TRIGGER_Z;
     } else {
-      planet.position.z += delta * 1.8;
+      planet.position.z += delta * 1.8 * (boostActive ? 3.0 : 1.0);
     }
     planetGlow.position.copy(planet.position);
+
+    // Rotate planet and clouds
+    planet.rotation.y += delta * 0.003;
+    clouds.rotation.y += delta * 0.012;
 
     if (bossVictoryTimer > 0) {
       bossVictoryTimer -= delta;
@@ -1895,16 +2093,19 @@ export function startLevel1(
     }
 
     for (const obstacle of obstacles) {
-      obstacle.mesh.position.z += obstacle.speed * delta;
-      obstacle.mesh.position.x += obstacle.velocityX * delta;
-      obstacle.mesh.position.y += obstacle.velocityY * delta;
+      const scrollSpeedMultiplier = boostActive ? 3.0 : 1.0;
+      obstacle.mesh.position.z += obstacle.speed * delta * scrollSpeedMultiplier;
+      obstacle.mesh.position.x += obstacle.velocityX * delta * scrollSpeedMultiplier;
+      obstacle.mesh.position.y += obstacle.velocityY * delta * scrollSpeedMultiplier;
       obstacle.mesh.position.x += Math.sin(elapsed * obstacle.wobbleSpeed + obstacle.wobblePhase) *
         obstacle.wobbleAmount *
-        delta;
+        delta *
+        scrollSpeedMultiplier;
       obstacle.mesh.position.y += Math.cos(elapsed * obstacle.wobbleSpeed + obstacle.wobblePhase) *
         obstacle.wobbleAmount *
         0.7 *
-        delta;
+        delta *
+        scrollSpeedMultiplier;
       obstacle.mesh.rotation.x += delta * 0.6;
       obstacle.mesh.rotation.y += delta * 0.8;
 
@@ -1920,9 +2121,10 @@ export function startLevel1(
 
     for (let i = powerUps.length - 1; i >= 0; i -= 1) {
       const powerUp = powerUps[i];
-      powerUp.mesh.position.z += powerUp.speed * delta;
-      powerUp.mesh.position.x += powerUp.velocityX * delta;
-      powerUp.mesh.position.y += powerUp.velocityY * delta;
+      const scrollSpeedMultiplier = boostActive ? 3.0 : 1.0;
+      powerUp.mesh.position.z += powerUp.speed * delta * scrollSpeedMultiplier;
+      powerUp.mesh.position.x += powerUp.velocityX * delta * scrollSpeedMultiplier;
+      powerUp.mesh.position.y += powerUp.velocityY * delta * scrollSpeedMultiplier;
       powerUp.mesh.rotation.x += powerUp.rotationSpeed * delta;
       powerUp.mesh.rotation.y -= powerUp.rotationSpeed * 0.72 * delta;
       const pulse = 1 + Math.sin(elapsed * 5.4 + powerUp.phase) * 0.1;
@@ -1955,10 +2157,35 @@ export function startLevel1(
       boss.mesh.rotation.z = Math.sin(elapsed * 0.5 + boss.phase) * 0.08;
       boss.mesh.rotation.y = Math.sin(elapsed * 0.38 + boss.phase) * 0.04;
 
+      // Animate engines
+      const exhaustPulse = 1.0 + Math.sin(performance.now() * 0.03) * 0.12;
+      bossExhaustCones.forEach((cone) => {
+        cone.scale.set(exhaustPulse, exhaustPulse * 1.15, exhaustPulse);
+      });
+
+      // Animate shields
+      if (bossShieldRing) {
+        bossShieldRing.rotation.z += delta * 1.4;
+        const shieldPulse = 1.0 + Math.sin(performance.now() * 0.005) * 0.06;
+        bossShieldRing.scale.set(shieldPulse, shieldPulse, 1.0);
+        (bossShieldRing.material as THREE.MeshBasicMaterial).opacity = 0.28 + Math.sin(performance.now() * 0.005) * 0.08;
+      }
+
       boss.fireCooldown -= delta;
       if (boss.arrival > 0.62 && boss.fireCooldown <= 0) {
-        fireBossVolley(boss);
-        boss.fireCooldown = THREE.MathUtils.randFloat(0.62, 0.94);
+        if (bossPatternIndex === 0) {
+          fireBossVolley(boss);
+          boss.fireCooldown = 1.15;
+          bossPatternIndex = 1;
+        } else if (bossPatternIndex === 1) {
+          fireBossSpiral(boss);
+          boss.fireCooldown = 1.35;
+          bossPatternIndex = 2;
+        } else {
+          fireHeavyBlast(boss);
+          boss.fireCooldown = 1.55;
+          bossPatternIndex = 0;
+        }
       }
 
       if (boss.hitFlash > 0) {
@@ -2107,6 +2334,7 @@ export function startLevel1(
       }
 
       if (
+        !boostActive &&
         ship.position.distanceTo(obstacle.mesh.position) <
         shipRadius + obstacle.radius
       ) {
@@ -2124,6 +2352,7 @@ export function startLevel1(
       }
 
       if (
+        !boostActive &&
         ship.position.distanceTo(enemy.mesh.position) <
         shipRadius + enemy.radius
       ) {
@@ -2154,6 +2383,7 @@ export function startLevel1(
       }
 
       if (
+        !boostActive &&
         ship.position.distanceTo(bulletPosition) <
         shipRadius + enemyBullet.radius
       ) {
@@ -2167,7 +2397,7 @@ export function startLevel1(
       }
     }
 
-    // Update ship flashing effect when hit
+    // Update ship flashing effect when hit / boost visual indicator
     if (flashEffect > 0) {
       flashEffect -= delta;
       const intensity = Math.abs(Math.sin(flashEffect * 15)) * 0.8;
@@ -2176,13 +2406,26 @@ export function startLevel1(
       ship.traverse((child) => {
         if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
           child.material.emissive = new THREE.Color(intensity, intensity * 0.2, intensity * 0.2);
+          child.material.transparent = false;
+          child.material.opacity = 1.0;
         }
       });
-    } else if (flashEffect < 0) {
-      // Reset ship materials to normal
-      flashEffect = 0;
+    } else if (boostActive) {
+      ship.traverse((child) => {
+        if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
+          child.material.transparent = true;
+          child.material.opacity = 0.55;
+          child.material.emissive.setRGB(0.0, 0.4, 0.8);
+        }
+      });
+    } else {
+      if (flashEffect < 0) {
+        flashEffect = 0;
+      }
       for (const [material, emissive] of shipMaterialEmissives) {
         material.emissive.copy(emissive);
+        material.transparent = false;
+        material.opacity = 1.0;
       }
     }
 
@@ -2255,6 +2498,8 @@ export function startLevel1(
     planet.geometry.dispose();
     planetGlow.geometry.dispose();
     (planetGlow.material as THREE.ShaderMaterial).dispose();
+    planetTexture?.dispose();
+    cloudTexture?.dispose();
   }
 
   return {

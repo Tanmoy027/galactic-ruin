@@ -380,10 +380,31 @@ export function startLevel2(
         const doppler = Math.min(1, Math.max(0, 0.5 + 0.7 * (dx / outer)));
         const heat = 0.6 + 0.4 * doppler;
 
-        const red = 255;
-        const green = Math.floor(120 + 120 * heat);
-        const blue = Math.floor(35 + 20 * heat);
-        const alpha = Math.floor(255 * ring * (0.55 + 0.45 * doppler));
+        // Let's interpolate colors based on t (0 is inner edge, 1 is outer edge)
+        let red = 255;
+        let green = 255;
+        let blue = 255;
+        if (t < 0.25) {
+          // Inner edge: white-yellow to bright yellow
+          const factor = t / 0.25;
+          red = 255;
+          green = Math.floor(235 + 20 * factor * heat);
+          blue = Math.floor(180 + 45 * factor * heat);
+        } else if (t < 0.6) {
+          // Middle: bright yellow to rich orange
+          const factor = (t - 0.25) / 0.35;
+          red = 255;
+          green = Math.floor(255 - 115 * factor * heat);
+          blue = Math.floor(225 - 185 * factor * heat);
+        } else {
+          // Outer edge: rich orange to deep reddish-orange
+          const factor = (t - 0.6) / 0.4;
+          red = Math.floor(255 - 45 * factor * heat);
+          green = Math.floor(140 - 90 * factor * heat);
+          blue = Math.floor(40 - 30 * factor * heat);
+        }
+
+        const alpha = Math.floor(255 * ring * (0.65 + 0.35 * doppler));
 
         const index = (y * size + x) * 4;
         data[index] = red;
@@ -450,6 +471,158 @@ export function startLevel2(
 
   scene.add(ship);
 
+  // Helper to generate planet canvas texture
+  function createPlanetTexture(isLevel2 = false) {
+    const width = 512;
+    const height = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    const imgData = ctx.createImageData(width, height);
+    const data = imgData.data;
+
+    for (let y = 0; y < height; y++) {
+      const theta = (y / height) * Math.PI;
+      const sinTheta = Math.sin(theta);
+      const cosTheta = Math.cos(theta);
+
+      for (let x = 0; x < width; x++) {
+        const phi = (x / width) * Math.PI * 2;
+        const nx = sinTheta * Math.cos(phi);
+        const ny = cosTheta;
+        const nz = sinTheta * Math.sin(phi);
+
+        let val = 0;
+        val += 0.5 * Math.sin(nx * 4.2 + 1.2) * Math.cos(ny * 3.1 + 0.5);
+        val += 0.3 * Math.sin(ny * 9.5 + 2.1) * Math.cos(nz * 8.4 + 1.1);
+        val += 0.15 * Math.sin(nz * 18.2 + 0.3) * Math.cos(nx * 17.5 + 2.7);
+        val += 0.05 * Math.sin(nx * 36.1 + 1.9) * Math.cos(ny * 34.2 + 0.8);
+        val = (val + 1) / 2; // [0, 1]
+
+        let r = 0, g = 0, b = 0;
+        if (!isLevel2) {
+          const isPole = Math.abs(cosTheta) > 0.84;
+          if (isPole && val > 0.34) {
+            r = 245; g = 248; b = 255;
+          } else if (val < 0.46) {
+            const t = val / 0.46;
+            r = Math.floor(12 + t * 18);
+            g = Math.floor(32 + t * 48);
+            b = Math.floor(100 + t * 75);
+          } else if (val < 0.49) {
+            const t = (val - 0.46) / 0.03;
+            r = Math.floor(215 + t * 20);
+            g = Math.floor(195 + t * 20);
+            b = Math.floor(145 + t * 15);
+          } else if (val < 0.70) {
+            const t = (val - 0.49) / 0.21;
+            r = Math.floor(35 + t * 35);
+            g = Math.floor(120 - t * 50);
+            b = Math.floor(45 - t * 15);
+          } else {
+            const t = (val - 0.70) / 0.30;
+            r = Math.floor(85 + t * 115);
+            g = Math.floor(60 + t * 120);
+            b = Math.floor(45 + t * 135);
+          }
+        } else {
+          if (val < 0.43) {
+            const t = val / 0.43;
+            r = 255;
+            g = Math.floor(42 + t * 90);
+            b = Math.floor(8 + t * 16);
+          } else if (val < 0.46) {
+            const t = (val - 0.43) / 0.03;
+            r = Math.floor(190 - t * 110);
+            g = Math.floor(58 - t * 44);
+            b = Math.floor(18 - t * 12);
+          } else if (val < 0.76) {
+            const t = (val - 0.46) / 0.30;
+            r = Math.floor(20 + t * 14);
+            g = Math.floor(16 + t * 12);
+            b = Math.floor(22 + t * 12);
+          } else {
+            const t = (val - 0.76) / 0.24;
+            r = Math.floor(34 + t * 40);
+            g = Math.floor(28 + t * 26);
+            b = Math.floor(34 + t * 20);
+          }
+        }
+
+        const idx = (y * width + x) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = 255;
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    return texture;
+  }
+
+  function createCloudTexture(isLevel2 = false) {
+    const width = 512;
+    const height = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    const imgData = ctx.createImageData(width, height);
+    const data = imgData.data;
+
+    for (let y = 0; y < height; y++) {
+      const theta = (y / height) * Math.PI;
+      const sinTheta = Math.sin(theta);
+      const cosTheta = Math.cos(theta);
+
+      for (let x = 0; x < width; x++) {
+        const phi = (x / width) * Math.PI * 2;
+        const nx = sinTheta * Math.cos(phi);
+        const ny = cosTheta;
+        const nz = sinTheta * Math.sin(phi);
+
+        let val = 0;
+        val += 0.5 * Math.sin(nx * 2.5 + 2.0) * Math.cos(ny * 1.5);
+        val += 0.3 * Math.sin(ny * 5.2 + 0.8) * Math.cos(nz * 4.4 + 1.2);
+        val += 0.2 * Math.sin(nz * 10.5) * Math.cos(nx * 9.8);
+        val = (val + 1) / 2; // [0, 1]
+
+        const opacity = val > 0.46 ? Math.min(255, Math.floor((val - 0.46) * 1.85 * 255)) : 0;
+
+        const idx = (y * width + x) * 4;
+        if (!isLevel2) {
+          data[idx] = 255;
+          data[idx + 1] = 255;
+          data[idx + 2] = 255;
+        } else {
+          data[idx] = 245;
+          data[idx + 1] = 155;
+          data[idx + 2] = 100;
+        }
+        data[idx + 3] = opacity;
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    return texture;
+  }
+
+  const planetTexture = createPlanetTexture(true);
+  const cloudTexture = createCloudTexture(true);
+
   // Create a more realistic planet with cloud layers
   const planetGeometry = new THREE.SphereGeometry(10, 128, 128);
 
@@ -484,6 +657,7 @@ export function startLevel2(
 
   // Create a more earth-like planet material
   const planetMaterial = new THREE.MeshStandardMaterial({
+    map: planetTexture ?? undefined,
     color: new THREE.Color(0.55, 0.12, 0.08),
     roughness: 0.85,
     metalness: 0.08,
@@ -497,6 +671,7 @@ export function startLevel2(
   // Add cloud layer
   const cloudGeometry = new THREE.SphereGeometry(10.2, 128, 128);
   const cloudMaterial = new THREE.MeshStandardMaterial({
+    map: cloudTexture ?? undefined,
     color: new THREE.Color(0.95, 0.6, 0.4),
     transparent: true,
     opacity: 0.25,
@@ -570,6 +745,7 @@ export function startLevel2(
   let bossVictoryTimer = 0;
   let blackHole: THREE.Group | null = null;
   let blackHoleDisk: THREE.Mesh | null = null;
+  let blackHoleHalo: THREE.Mesh | null = null;
   let blackHoleActive = false;
   let blackHoleTimer = 0;
   let spawnTimer = 0.38;
@@ -586,6 +762,7 @@ export function startLevel2(
   let paused = false;
   let flashEffect = 0; // For ship hit flash effect
   const levelStartTime = performance.now() / 1000;
+  let levelElapsedTime = 0;
   let boostQueued = false;
   let boostTime = 0;
   let blackHolePullTimer = 0;
@@ -1340,11 +1517,43 @@ export function startLevel2(
     lensGlow.rotation.copy(disk.rotation);
     blackHoleGroup.add(lensGlow);
 
+    // Relativistic Lensed Halo (loops over top and bottom)
+    const lensedHalo = new THREE.Mesh(
+      new THREE.RingGeometry(2.1, 5.6, 128),
+      new THREE.MeshBasicMaterial({
+        map: accretionTexture ?? undefined,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    lensedHalo.rotation.set(0, 0.45, -0.18); // Align Y and Z with the disk, but face camera (0 pitch)
+    lensedHalo.position.set(0, 0, -0.05); // Place it slightly behind the horizontal disk's center
+    blackHoleGroup.add(lensedHalo);
+
+    // Relativistic Photon Ring (thin bright loop around event horizon)
+    const photonRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.2, 2.35, 128),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe6a3,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    photonRing.position.set(0, 0, 0.02); // Slightly in front of the black sphere
+    blackHoleGroup.add(photonRing);
+
     blackHoleGroup.position.set(11.2, 0.6, -24);
     blackHoleGroup.renderOrder = 5;
     scene.add(blackHoleGroup);
     blackHole = blackHoleGroup;
     blackHoleDisk = disk;
+    blackHoleHalo = lensedHalo;
     blackHoleActive = true;
     blackHoleTimer = 0;
     blackHolePullTimer = BLACK_HOLE_PULL_DURATION;
@@ -1453,8 +1662,14 @@ export function startLevel2(
     hud.boostActive = boostActive;
     hud.boostTime = boostTime;
 
+    levelElapsedTime += delta * (boostActive ? 3.0 : 1.0);
+
+    // Rotate planet and clouds
+    planet.rotation.y += delta * 0.003;
+    clouds.rotation.y += delta * 0.012;
+
     if (!finalBossSpawned) {
-      const elapsedLevel = now - levelStartTime;
+      const elapsedLevel = levelElapsedTime;
       if (hud.score >= 1200 || elapsedLevel >= 35) {
         finalBossSpawned = true;
         spawnBlackHole();
@@ -1468,6 +1683,9 @@ export function startLevel2(
       blackHoleTimer += delta;
       if (blackHoleDisk) {
         blackHoleDisk.rotation.z += delta * 0.35;
+      }
+      if (blackHoleHalo) {
+        blackHoleHalo.rotation.z += delta * 0.25;
       }
       const dx = ship.position.x - blackHole.position.x;
       const dy = ship.position.y - blackHole.position.y;
@@ -1610,6 +1828,11 @@ export function startLevel2(
       -playfieldY,
       playfieldY,
     );
+    ship.position.z = THREE.MathUtils.clamp(
+      ship.position.z,
+      -24.0,
+      0.0,
+    );
 
     // Ship rotation for banking
     ship.rotation.z = -move.x * bankAmount;
@@ -1634,16 +1857,29 @@ export function startLevel2(
     // Update cockpit emissive
     cockpitMaterial.emissiveIntensity = 1 + Math.sin(now * 5) * 0.1;
 
-    // Update ship material emissives for hit flash
+    // Update ship material emissives for hit flash / booster glow
     if (flashEffect > 0) {
       const intensity = 1 + flashEffect * 2;
       shipMaterialEmissives.forEach((emissive, mat) => {
         mat.emissiveIntensity = intensity;
+        mat.emissive.copy(emissive);
+        mat.transparent = false;
+        mat.opacity = 1.0;
       });
       flashEffect -= delta * 4;
+    } else if (boostActive) {
+      shipMaterialEmissives.forEach((emissive, mat) => {
+        mat.emissiveIntensity = 2.0;
+        mat.emissive.setRGB(0.0, 0.4, 0.8);
+        mat.transparent = true;
+        mat.opacity = 0.55;
+      });
     } else {
       shipMaterialEmissives.forEach((emissive, mat) => {
         mat.emissiveIntensity = 1;
+        mat.emissive.copy(emissive);
+        mat.transparent = false;
+        mat.opacity = 1.0;
       });
     }
 
@@ -1717,23 +1953,7 @@ export function startLevel2(
       invulnerable = DASH_DURATION;
     }
 
-    // Gravity event
-    gravityCooldown -= delta;
-    if (gravityCooldown <= 0 && !gravityActive) {
-      gravityActive = true;
-      gravityTimer = GRAVITY_EVENT_DURATION;
-      gravityCooldown = THREE.MathUtils.randFloat(
-        GRAVITY_EVENT_MIN_COOLDOWN,
-        GRAVITY_EVENT_MAX_COOLDOWN,
-      );
-    }
 
-    if (gravityActive) {
-      gravityTimer -= delta;
-      if (gravityTimer <= 0) {
-        gravityActive = false;
-      }
-    }
 
     // Update bullets
     for (let i = bullets.length - 1; i >= 0; i -= 1) {
@@ -1749,16 +1969,17 @@ export function startLevel2(
     // Update obstacles
     for (let i = obstacles.length - 1; i >= 0; i -= 1) {
       const obstacle = obstacles[i];
-      obstacle.mesh.position.z += obstacle.speed * delta;
-      obstacle.mesh.position.x += obstacle.velocityX * delta;
-      obstacle.mesh.position.y += obstacle.velocityY * delta;
+      const scrollSpeedMultiplier = boostActive ? 3.0 : 1.0;
+      obstacle.mesh.position.z += obstacle.speed * delta * scrollSpeedMultiplier;
+      obstacle.mesh.position.x += obstacle.velocityX * delta * scrollSpeedMultiplier;
+      obstacle.mesh.position.y += obstacle.velocityY * delta * scrollSpeedMultiplier;
 
       // Wobble effect
-      obstacle.wobblePhase += obstacle.wobbleSpeed * delta;
+      obstacle.wobblePhase += obstacle.wobbleSpeed * delta * scrollSpeedMultiplier;
       obstacle.mesh.rotation.x +=
-        Math.sin(obstacle.wobblePhase) * obstacle.wobbleAmount * delta;
+        Math.sin(obstacle.wobblePhase) * obstacle.wobbleAmount * delta * scrollSpeedMultiplier;
       obstacle.mesh.rotation.y +=
-        Math.cos(obstacle.wobblePhase * 0.8) * obstacle.wobbleAmount * delta;
+        Math.cos(obstacle.wobblePhase * 0.8) * obstacle.wobbleAmount * delta * scrollSpeedMultiplier;
 
       if (obstacle.hitFlash > 0) {
         obstacle.hitFlash -= delta * 3;
@@ -1850,11 +2071,12 @@ export function startLevel2(
     // Update power-ups
     for (let i = powerUps.length - 1; i >= 0; i -= 1) {
       const powerUp = powerUps[i];
-      powerUp.mesh.position.z += powerUp.speed * delta;
-      powerUp.mesh.position.x += powerUp.velocityX * delta;
-      powerUp.mesh.position.y += powerUp.velocityY * delta;
-      powerUp.mesh.rotation.y += powerUp.rotationSpeed * delta;
-      powerUp.mesh.rotation.x += powerUp.rotationSpeed * 0.7 * delta;
+      const scrollSpeedMultiplier = boostActive ? 3.0 : 1.0;
+      powerUp.mesh.position.z += powerUp.speed * delta * scrollSpeedMultiplier;
+      powerUp.mesh.position.x += powerUp.velocityX * delta * scrollSpeedMultiplier;
+      powerUp.mesh.position.y += powerUp.velocityY * delta * scrollSpeedMultiplier;
+      powerUp.mesh.rotation.y += powerUp.rotationSpeed * delta * scrollSpeedMultiplier;
+      powerUp.mesh.rotation.x += powerUp.rotationSpeed * 0.7 * delta * scrollSpeedMultiplier;
 
       if (powerUp.mesh.position.z > 15) {
         removePowerUp(powerUp);
@@ -1973,7 +2195,7 @@ export function startLevel2(
     }
 
     // Player vs obstacles
-    if (invulnerable <= 0) {
+    if (invulnerable <= 0 && !boostActive) {
       for (let i = obstacles.length - 1; i >= 0; i -= 1) {
         const obstacle = obstacles[i];
         if (
@@ -1990,7 +2212,7 @@ export function startLevel2(
     }
 
     // Player vs enemy ships
-    if (invulnerable <= 0) {
+    if (invulnerable <= 0 && !boostActive) {
       for (let i = enemyShips.length - 1; i >= 0; i -= 1) {
         const enemy = enemyShips[i];
         if (
@@ -2004,7 +2226,7 @@ export function startLevel2(
     }
 
     // Player vs enemy bullets
-    if (invulnerable <= 0) {
+    if (invulnerable <= 0 && !boostActive) {
       for (let i = enemyBullets.length - 1; i >= 0; i -= 1) {
         const bullet = enemyBullets[i];
         if (
@@ -2257,6 +2479,8 @@ export function startLevel2(
           }
         }
       });
+      planetTexture?.dispose();
+      cloudTexture?.dispose();
       renderer.dispose();
     },
     setPaused(p: boolean) {

@@ -301,15 +301,24 @@ export default function Level2Game() {
               </div>
             </div>
 
-            <button
-              type="button"
-              className="mt-4 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 px-8 py-4 text-base font-bold uppercase tracking-widest text-white transition-all hover:from-cyan-500 hover:to-blue-500 hover:shadow-lg hover:scale-105 focus:outline-none focus:ring-2 focus:ring-cyan-400 active:scale-95 shadow-lg"
-              onClick={() => {
-                window.location.href = "/";
-              }}
-            >
-              Return to Hangar
-            </button>
+            <div className="flex flex-col sm:flex-row gap-4 justify-center mt-6">
+              <button
+                type="button"
+                className="rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 px-6 py-3 text-sm font-bold uppercase tracking-widest text-white transition-all hover:from-cyan-500 hover:to-blue-500 hover:shadow-lg hover:scale-105 focus:outline-none focus:ring-2 focus:ring-cyan-400 active:scale-95 shadow-lg"
+                onClick={() => {
+                  window.location.href = "/";
+                }}
+              >
+                Return to Hangar
+              </button>
+              <button
+                type="button"
+                className="rounded-xl border border-cyan-500/40 bg-black/40 px-6 py-3 text-sm font-bold uppercase tracking-widest text-cyan-200 transition-all hover:bg-cyan-500/25 hover:border-cyan-400 hover:text-white hover:scale-105 active:scale-95"
+                onClick={() => window.location.reload()}
+              >
+                Replay Level
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -344,6 +353,15 @@ export default function Level2Game() {
               >
                 Retry Mission
               </button>
+              <button
+                type="button"
+                className="rounded-xl border border-red-500/40 bg-black/40 px-6 py-3 text-sm font-bold uppercase tracking-widest text-red-200 transition-all hover:bg-red-500/25 hover:border-red-400 hover:text-white hover:scale-105 active:scale-95"
+                onClick={() => {
+                  window.location.href = "/";
+                }}
+              >
+                Main Menu
+              </button>
             </div>
           </div>
         </div>
@@ -362,17 +380,35 @@ export default function Level2Game() {
               </p>
             </div>
 
-            <button
-              type="button"
-              className="mt-4 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 px-8 py-4 text-base font-bold uppercase tracking-widest text-white transition-all hover:from-cyan-500 hover:to-blue-500 hover:shadow-lg hover:scale-105 focus:outline-none focus:ring-2 focus:ring-cyan-400 active:scale-95 shadow-lg"
-              onClick={() => {
-                const nextPaused = !paused;
-                setPaused(nextPaused);
-                controllerRef.current?.setPaused(nextPaused);
-              }}
-            >
-              Resume Operations
-            </button>
+            <div className="flex flex-col sm:flex-row gap-4 justify-center mt-6">
+              <button
+                type="button"
+                className="rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 px-6 py-3 text-sm font-bold uppercase tracking-widest text-white transition-all hover:from-cyan-500 hover:to-blue-500 hover:shadow-lg hover:scale-105 focus:outline-none focus:ring-2 focus:ring-cyan-400 active:scale-95 shadow-lg"
+                onClick={() => {
+                  const nextPaused = !paused;
+                  setPaused(nextPaused);
+                  controllerRef.current?.setPaused(nextPaused);
+                }}
+              >
+                Resume Operations
+              </button>
+              <button
+                type="button"
+                className="rounded-xl border border-cyan-500/40 bg-black/40 px-6 py-3 text-sm font-bold uppercase tracking-widest text-cyan-200 transition-all hover:bg-cyan-500/25 hover:border-cyan-400 hover:text-white hover:scale-105 active:scale-95"
+                onClick={() => window.location.reload()}
+              >
+                Restart Level
+              </button>
+              <button
+                type="button"
+                className="rounded-xl border border-cyan-500/40 bg-black/40 px-6 py-3 text-sm font-bold uppercase tracking-widest text-cyan-200 transition-all hover:bg-cyan-500/25 hover:border-cyan-400 hover:text-white hover:scale-105 active:scale-95"
+                onClick={() => {
+                  window.location.href = "/";
+                }}
+              >
+                Main Menu
+              </button>
+            </div>
           </div>
         </div>
       )}
