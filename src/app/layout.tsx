@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Orbitron, Sora } from "next/font/google";
 import "./globals.css";
 
@@ -17,6 +17,13 @@ const orbitron = Orbitron({
 export const metadata: Metadata = {
   title: "Galactic Ruin",
   description: "A 3D space shooter that runs in the browser.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#050814",
 };
 
 export default function RootLayout({

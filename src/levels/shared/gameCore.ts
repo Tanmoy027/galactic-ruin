@@ -68,6 +68,11 @@ export type GameHandle = {
   resize: () => void;
   cleanup: () => void;
   setPaused: (paused: boolean) => void;
+  /** Analog steering from a touch stick, each axis from -1 to 1. */
+  steer: (x: number, y: number) => void;
+  setFiring: (firing: boolean) => void;
+  boost: () => void;
+  dash: () => void;
 };
 
 export type ObstacleType = "asteroid" | "shard" | "heavy" | "ring";
@@ -156,6 +161,8 @@ const MAX_PLAYER_BULLETS = 96;
 const MAX_ENEMY_BULLETS = 160;
 const DESPAWN_Z = 15;
 const FOV = 66;
+/** Portrait screens widen the vertical view until this much fits across. */
+const MIN_HORIZONTAL_FOV = 50;
 const MAX_STEP = 1 / 60;
 
 const HEAT_PER_SHOT = 7;
@@ -656,7 +663,7 @@ function createContext(
       hud.boosters = Math.min(MAX_BOOSTERS, hud.boosters + 1);
       level.onBoostersChanged?.(hud.boosters);
       hud.score += 50;
-      announce("Booster acquired - press Space", 1.6);
+      announce("Booster acquired", 1.6);
     } else if (hud.weaponLevel < MAX_WEAPON_LEVEL) {
       hud.weaponLevel += 1;
       hud.score += 140;
@@ -680,7 +687,9 @@ function createContext(
     }
     input.boost = false;
 
-    const length = Math.hypot(input.x, input.y) || 1;
+    // Keys can only push fully. A touch stick can also push part of the way.
+    const push = Math.hypot(input.x, input.y);
+    const length = Math.max(1, push);
     const speed = MOVE_SPEED * state.drag * (boosting() ? 1.4 : 1);
     const blend = 1 - Math.exp(-14 * dt);
     velocity.x += ((input.x / length) * speed - velocity.x) * blend;
@@ -689,18 +698,18 @@ function createContext(
     hud.dashCooldown = Math.max(0, hud.dashCooldown - dt);
     if (input.dash && level.dash && hud.dashCooldown <= 0) {
       // Dash where the player is steering, or the way the ship last moved.
-      if (input.x || input.y) {
-        state.dashX = input.x / length;
-        state.dashY = input.y / length;
+      if (push > 0) {
+        state.dashX = input.x / push;
+        state.dashY = input.y / push;
       }
       state.dashTime = DASH_DURATION;
       hud.dashCooldown = DASH_COOLDOWN;
       state.invulnerable = Math.max(state.invulnerable, DASH_DURATION + 0.1);
     }
     input.dash = false;
-    if (input.x || input.y) {
-      state.dashX = input.x / length;
-      state.dashY = input.y / length;
+    if (push > 0) {
+      state.dashX = input.x / push;
+      state.dashY = input.y / push;
     }
     if (state.dashTime > 0) {
       state.dashTime -= dt;
@@ -886,18 +895,37 @@ function createContext(
   const lookTarget = new THREE.Vector3(0, 0, -30);
   camera.position.set(0, 3.4, 12);
 
+  function setViewport(width: number, height: number) {
+    camera.aspect = width / height;
+    const fitted =
+      2 *
+      Math.atan(
+        Math.tan(THREE.MathUtils.degToRad(MIN_HORIZONTAL_FOV) / 2) / camera.aspect,
+      );
+    camera.fov = Math.max(FOV, THREE.MathUtils.radToDeg(fitted));
+    camera.updateProjectionMatrix();
+    glow.setScale(renderer.domElement.height, camera.fov);
+    // Keep the backdrop larger than the view, however tall or wide that is.
+    const halfHeight = 740 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) + 90;
+    sky.mesh.scale.setScalar(
+      Math.max(1, halfHeight / 575, (halfHeight * camera.aspect) / 1150),
+    );
+  }
+
   function present(dt: number) {
     const { time } = state;
     const boost = boosting();
 
     const blend = 1 - Math.exp(-7 * dt);
+    // Narrow screens follow the ship more tightly, so its wings stay in view.
+    const follow = camera.aspect < 1 ? 0.93 : 0.78;
     cameraTarget.set(
-      ship.position.x * 0.78,
+      ship.position.x * follow,
       ship.position.y * 0.72 + 3.4,
       ship.position.z * 0.7 + (boost ? 13.4 : 12),
     );
     camera.position.lerp(cameraTarget, blend);
-    scratch.set(ship.position.x * 0.7, ship.position.y * 0.62 + 1.1, ship.position.z - 30);
+    scratch.set(ship.position.x * (follow - 0.08), ship.position.y * 0.62 + 1.1, ship.position.z - 30);
     lookTarget.lerp(scratch, blend);
     camera.lookAt(lookTarget);
     // Shake is applied as a rotation after the follow logic, so it can never
@@ -1088,6 +1116,7 @@ function createContext(
     clearHostiles,
     loseLife,
     step,
+    setViewport,
     present,
     dispose,
     warmUp,
@@ -1123,7 +1152,7 @@ export function startGame(
   onHudUpdate: (state: HudState) => void,
 ): GameHandle {
   const game = createContext(canvas, level);
-  const { renderer, camera, glow, hud, input } = game;
+  const { renderer, hud, input } = game;
   game.attach(level.setup(game));
 
   const baseRatio = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -1138,9 +1167,7 @@ export function startGame(
     if (!clientWidth || !clientHeight) return;
     renderer.setPixelRatio(baseRatio * QUALITY_STEPS[quality]);
     renderer.setSize(clientWidth, clientHeight, false);
-    camera.aspect = clientWidth / clientHeight;
-    camera.updateProjectionMatrix();
-    glow.setScale(renderer.domElement.height, camera.fov);
+    game.setViewport(clientWidth, clientHeight);
     // Resizing clears the canvas. While paused, nothing else would redraw it.
     if (paused) game.present(0);
   }
@@ -1193,12 +1220,13 @@ export function startGame(
   }
 
   const held = new Set<string>();
+  const touch = { x: 0, y: 0, fire: false };
   function readKeys() {
     const active = (action: string) =>
       [...held].some((code) => KEY_BINDINGS[code] === action) ? 1 : 0;
-    input.x = active("right") - active("left");
-    input.y = active("up") - active("down");
-    input.fire = active("fire") === 1;
+    input.x = active("right") - active("left") || touch.x;
+    input.y = active("up") - active("down") || touch.y;
+    input.fire = active("fire") === 1 || touch.fire;
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -1225,6 +1253,9 @@ export function startGame(
 
   function releaseKeys() {
     held.clear();
+    touch.x = 0;
+    touch.y = 0;
+    touch.fire = false;
     readKeys();
     input.boost = false;
     input.dash = false;
@@ -1250,6 +1281,21 @@ export function startGame(
     setPaused(value: boolean) {
       paused = value;
       releaseKeys();
+    },
+    steer(x: number, y: number) {
+      touch.x = x;
+      touch.y = y;
+      readKeys();
+    },
+    setFiring(firing: boolean) {
+      touch.fire = firing;
+      readKeys();
+    },
+    boost() {
+      if (!paused) input.boost = true;
+    },
+    dash() {
+      if (!paused) input.dash = true;
     },
   };
 }

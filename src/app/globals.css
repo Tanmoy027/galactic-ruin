@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+/* Phones held sideways. */
+@custom-variant short (@media (max-height: 480px));
+
+/* Keeps the HUD clear of notches and the home indicator. */
+@utility safe-inset {
+  inset: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
 :root {
   --background: #050510; /* Deeper space blue */
   --foreground: #dbe6f5; /* Softer white with blue tint */
@@ -61,4 +70,20 @@ body {
   border-radius: 50%;
   background: radial-gradient(circle at 28% 24%, #7cc4f5 0%, #2467ad 26%, #0d2a5c 52%, #050a1c 76%);
   box-shadow: inset 6px 6px 40px rgb(160 215 255 / 0.55);
+}
+
+@media (max-width: 640px) {
+  .starfield {
+    background:
+      radial-gradient(ellipse at 20% 10%, rgb(42 107 216 / 0.35), transparent 55%),
+      #050814;
+  }
+
+  .starfield::after {
+    left: 100%;
+    top: 100%;
+    width: 60vmax;
+    height: 60vmax;
+    opacity: 0.55;
+  }
 }

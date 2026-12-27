@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import TouchControls from "./TouchControls";
 import {
   INITIAL_HUD,
   MAX_BOOSTERS,
@@ -66,12 +67,12 @@ function Dialog({
   children: React.ReactNode;
 }) {
   return (
-    <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/75 p-4 text-center text-white">
+    <div className="absolute inset-0 z-20 flex overflow-y-auto bg-slate-950/75 p-4 text-center text-white">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="w-full max-w-lg rounded-2xl border border-white/15 bg-slate-950/90 p-8"
+        className="m-auto w-full max-w-lg rounded-2xl border border-white/15 bg-slate-950/90 p-6 sm:p-8 short:p-5"
       >
         <h2
           className={`text-3xl font-black uppercase tracking-wide sm:text-4xl ${tone}`}
@@ -88,7 +89,7 @@ function Dialog({
 
 function Results({ hud }: { hud: HudState }) {
   return (
-    <dl className="mt-6 grid grid-cols-2 gap-3 tabular-nums">
+    <dl className="mt-6 grid grid-cols-2 short:mt-3 gap-3 tabular-nums">
       <div className="rounded-lg bg-white/5 p-4">
         <dt>
           <Label>Score</Label>
@@ -135,9 +136,11 @@ export default function GameScreen({
       return;
     }
     handleRef.current = handle;
-    window.addEventListener("resize", handle.resize);
+    // Also fires when a phone rotates or its address bar slides away.
+    const observer = new ResizeObserver(handle.resize);
+    observer.observe(canvas);
     return () => {
-      window.removeEventListener("resize", handle.resize);
+      observer.disconnect();
       handle.cleanup();
       handleRef.current = null;
     };
@@ -173,14 +176,14 @@ export default function GameScreen({
     hud.shield > 60 ? "bg-cyan-400" : hud.shield > 30 ? "bg-amber-400" : "bg-red-500";
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden bg-black text-white">
+    <div className="relative h-dvh w-full touch-none select-none overflow-hidden bg-black text-white [-webkit-touch-callout:none]">
       {/* A new canvas per run: a disposed WebGL context cannot be reused cleanly. */}
       <canvas key={run} ref={canvasRef} className="block h-full w-full" />
 
       {/* The panels sit in the corners and use no backdrop blur, which would
           make the browser re-filter the canvas on every frame. */}
-      <div className="pointer-events-none absolute inset-0 z-10 p-4 tabular-nums sm:p-6 [text-shadow:0_1px_4px_rgb(0_0_0/0.8)]">
-        <div className="absolute left-4 top-4 sm:left-6 sm:top-6">
+      <div className="safe-inset pointer-events-none absolute z-10 tabular-nums [text-shadow:0_1px_4px_rgb(0_0_0/0.8)]">
+        <div className="absolute left-4 top-4 sm:left-6 sm:top-6 short:left-4 short:top-3">
           <Label>{sector}</Label>
           <p className="text-2xl font-bold sm:text-3xl" style={{ fontFamily: "var(--font-display)" }}>
             {formatScore(hud.score)}
@@ -189,7 +192,7 @@ export default function GameScreen({
 
         <button
           type="button"
-          className="pointer-events-auto absolute right-4 top-4 rounded-lg border border-white/25 bg-black/40 px-4 py-2 text-xs font-bold uppercase tracking-wider transition-colors hover:border-white/60 sm:right-6 sm:top-6"
+          className="pointer-events-auto absolute right-4 top-4 rounded-lg border border-white/25 bg-black/40 px-4 py-2 text-xs font-bold uppercase tracking-wider transition-colors hover:border-white/60 pointer-coarse:min-h-11 sm:right-6 sm:top-6 short:right-4 short:top-3"
           onClick={(event) => {
             event.currentTarget.blur();
             setPaused(true);
@@ -199,7 +202,7 @@ export default function GameScreen({
           Pause
         </button>
 
-        <div className="absolute left-1/2 top-4 w-[38%] max-w-lg -translate-x-1/2 text-center sm:top-6">
+        <div className="absolute left-1/2 top-4 w-[38%] max-w-lg -translate-x-1/2 text-center max-sm:top-36 max-sm:w-[calc(100%-2rem)] sm:top-6 short:top-3">
           {hud.bossActive ? (
             <>
               <Label>Capital ship</Label>
@@ -215,7 +218,7 @@ export default function GameScreen({
               </div>
               {hud.suckProgress > 0 && (
                 <p className="mt-2 font-bold uppercase text-red-300">
-                  {hud.boosters > 0 ? "Too close - press Space to boost" : "Too close - steer away"}
+                  {hud.boosters > 0 ? "Too close - boost now" : "Too close - steer away"}
                 </p>
               )}
             </>
@@ -232,13 +235,13 @@ export default function GameScreen({
         {hud.message && !paused && (
           <p
             role="status"
-            className="absolute left-1/2 top-[20%] w-full -translate-x-1/2 px-4 text-center text-base font-bold uppercase tracking-wide sm:text-xl"
+            className="absolute left-1/2 top-[20%] w-full -translate-x-1/2 px-4 text-center text-base max-sm:top-52 font-bold uppercase tracking-wide sm:text-xl short:top-16 short:w-1/2 short:text-sm"
           >
             {hud.message}
           </p>
         )}
 
-        <div className="absolute bottom-4 left-4 w-40 sm:bottom-6 sm:left-6 sm:w-60">
+        <div className="absolute bottom-4 left-4 w-40 sm:bottom-6 sm:left-6 sm:w-60 pointer-coarse:bottom-auto pointer-coarse:top-[4.75rem] pointer-coarse:w-36 short:left-4">
           <div className="mb-2 flex gap-1.5" aria-label={`${hud.lives} lives left`}>
             {[0, 1, 2].map((i) => (
               <svg key={i} viewBox="0 0 20 20" className={`h-5 w-5 ${i < hud.lives ? "fill-cyan-300" : "fill-white/15"}`}>
@@ -253,8 +256,8 @@ export default function GameScreen({
           <Bar value={hud.shield / 100} className={shieldColor} />
         </div>
 
-        <div className="absolute bottom-4 right-4 w-40 space-y-2 sm:bottom-6 sm:right-6 sm:w-60">
-          <div className="flex items-center justify-between text-sm font-bold">
+        <div className="absolute bottom-4 right-4 w-40 space-y-2 sm:bottom-6 sm:right-6 sm:w-60 pointer-coarse:bottom-auto pointer-coarse:top-[4.75rem] pointer-coarse:w-36 short:right-4">
+          <div className="flex items-center justify-between text-sm font-bold pointer-coarse:hidden">
             <Label>Boosters</Label>
             <span className={hud.boostTime > 0 ? "text-sky-300" : "text-amber-300"}>
               {hud.boostTime > 0
@@ -263,13 +266,15 @@ export default function GameScreen({
             </span>
           </div>
           {level.dash && (
-            <div className="flex items-center justify-between text-sm font-bold">
+            <div className="flex items-center justify-between text-sm font-bold pointer-coarse:hidden">
               <Label>Dash</Label>
               <span>{hud.dashCooldown > 0 ? `${hud.dashCooldown.toFixed(1)}s` : "Ready"}</span>
             </div>
           )}
-          <div className="flex items-center justify-between text-sm font-bold">
-            <Label>Weapon</Label>
+          <div className="flex items-center justify-between text-sm font-bold pointer-coarse:justify-end">
+            <span className="pointer-coarse:hidden">
+              <Label>Weapon</Label>
+            </span>
             <span>{WEAPON_NAMES[hud.weaponLevel - 1]}</span>
           </div>
           {level.weaponHeat ? (
@@ -285,6 +290,10 @@ export default function GameScreen({
         </div>
       </div>
 
+      {!paused && !ended && !failed && (
+        <TouchControls handleRef={handleRef} hud={hud} dash={level.dash} />
+      )}
+
       {failed && (
         <Dialog title="WebGL unavailable" text="This game needs WebGL 2. Turn on hardware acceleration in your browser settings, then reload the page.">
           <div className="mt-8">
@@ -296,7 +305,7 @@ export default function GameScreen({
       {hud.stageComplete && (
         <Dialog title={victoryTitle} text={victoryText} tone="text-cyan-300">
           <Results hud={hud} />
-          <div className="mt-8 flex flex-wrap justify-center gap-3">
+          <div className="mt-8 flex flex-wrap short:mt-4 justify-center gap-3">
             {next && (
               <Link href={next.href} className={PRIMARY}>{next.label}</Link>
             )}
@@ -311,7 +320,7 @@ export default function GameScreen({
       {hud.gameOver && !hud.stageComplete && (
         <Dialog title="Mission Failed" text="All ships lost." tone="text-red-400">
           <Results hud={hud} />
-          <div className="mt-8 flex flex-wrap justify-center gap-3">
+          <div className="mt-8 flex flex-wrap short:mt-4 justify-center gap-3">
             <button type="button" className={PRIMARY} onClick={restart}>Retry mission</button>
             <Link href="/" className={SECONDARY}>Main menu</Link>
           </div>
@@ -319,9 +328,15 @@ export default function GameScreen({
       )}
 
       {paused && !ended && (
-        <Dialog title="Paused" text="WASD or arrows to steer, F or J to fire, Space to boost.">
-          {level.dash && <p className="mt-1 text-white/75">Shift to dash.</p>}
-          <div className="mt-8 flex flex-wrap justify-center gap-3">
+        <Dialog title="Paused" text="Ready when you are, pilot.">
+          <p className="mt-1 text-white/75 pointer-coarse:hidden">
+            WASD or arrows to steer, F or J to fire, Space to boost
+            {level.dash && ", Shift to dash"}.
+          </p>
+          <p className="mt-1 hidden text-white/75 pointer-coarse:block">
+            Drag on the left to steer. Hold Fire on the right.
+          </p>
+          <div className="mt-8 flex flex-wrap short:mt-4 justify-center gap-3">
             <button type="button" className={PRIMARY} onClick={() => setPaused(false)}>Resume</button>
             <button type="button" className={SECONDARY} onClick={restart}>Restart level</button>
             <Link href="/" className={SECONDARY}>Main menu</Link>

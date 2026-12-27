@@ -29,6 +29,9 @@ Galactic Ruin is a two-stage space combat and survival game showcasing advanced 
 ---
 
 ## 🕹️ Controls
+**Touch (phones and tablets):** drag on the left side to steer, hold **Fire**, tap **Boost** or **Dash**. Works in portrait and landscape.
+
+**Keyboard:**
 - **WASD / Arrow Keys**: Ship Navigation
 - **Space**: Booster (3 seconds of intangibility, gravity resistance and 3x travel speed; uses one booster pickup)
 - **Shift**: Dash (Sector 2)
