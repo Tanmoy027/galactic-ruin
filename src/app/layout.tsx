@@ -16,7 +16,7 @@ const orbitron = Orbitron({
 
 export const metadata: Metadata = {
   title: "Galactic Ruin",
-  description: "Retro space shooter start screen and WebGL demo.",
+  description: "A 3D space shooter that runs in the browser.",
 };
 
 export default function RootLayout({

@@ -1,218 +1,187 @@
 import * as THREE from "three";
+import {
+  createHullMaterial,
+  createLightMaterial,
+  merge,
+  mirror,
+  part,
+  plate,
+} from "@/levels/shared/models";
 
-const engineTrailVertex = `
-  varying vec2 vUv;
+const HALF_PI = Math.PI / 2;
 
+const flameVertex = /* glsl */ `
+  varying float vT;
+  varying float vFacing;
   void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vT = uv.y;
+    vec3 n = normalize(normalMatrix * normal);
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vFacing = abs(dot(n, normalize(-mv.xyz)));
+    gl_Position = projectionMatrix * mv;
   }
 `;
 
-const engineTrailFragment = `
-    uniform float uTime;
-    uniform float uPower;
-  varying vec2 vUv;
-
+const flameFragment = /* glsl */ `
+  uniform float uTime;
+  uniform float uPower;
+  varying float vT;
+  varying float vFacing;
   void main() {
-    float pulse1 = 0.5 + 0.5 * sin(uTime * 8.0 + vUv.y * 15.0);
-    float pulse2 = 0.5 + 0.5 * sin(uTime * 12.0 + vUv.y * 20.0);
-    float combinedPulse = (pulse1 + pulse2) * 0.5;
-    float core = smoothstep(0.3, 0.0, abs(vUv.x - 0.5));
-    float coreGlow = core * smoothstep(1.0, 0.0, vUv.y);
-    vec3 color1 = vec3(0.1, 0.6, 1.0);
-    vec3 color2 = vec3(1.0, 0.3, 0.8);
-    vec3 color3 = vec3(0.6, 1.0, 1.0);
-    vec3 color = mix(color1, color2, combinedPulse * 0.7);
-    color = mix(color, color3, coreGlow);
-    float fade = smoothstep(1.0, 0.1, vUv.y);
-        float alpha = fade * (0.7 + 0.3 * combinedPulse) + coreGlow * 0.5;
-        alpha *= mix(0.55, 1.0, clamp(uPower, 0.0, 1.0));
-    gl_FragColor = vec4(color, alpha);
+    float fade = pow(1.0 - vT, 1.4);
+    float bands = 0.82 + 0.18 * sin(vT * 34.0 - uTime * 42.0);
+    vec3 color = mix(vec3(0.15, 0.45, 1.0), vec3(0.85, 0.97, 1.0), fade * vFacing);
+    gl_FragColor = vec4(color, fade * bands * (0.25 + 0.75 * vFacing) * min(1.0, 0.5 + uPower * 0.5));
+  }
+`;
+
+const bubbleVertex = /* glsl */ `
+  varying vec3 vN;
+  varying vec3 vV;
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vN = normalize(normalMatrix * normal);
+    vV = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const bubbleFragment = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uStrength;
+  varying vec3 vN;
+  varying vec3 vV;
+  void main() {
+    float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.2);
+    gl_FragColor = vec4(uColor, (0.06 + rim) * uStrength);
   }
 `;
 
 export type PlayerShipRig = {
-    ship: THREE.Group;
-    muzzle: THREE.Object3D;
-    trailMaterial: THREE.ShaderMaterial;
-    leftPod: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshStandardMaterial>;
-    rightPod: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshStandardMaterial>;
-    cockpitMaterial: THREE.MeshStandardMaterial;
-    shipMaterialEmissives: Map<THREE.MeshStandardMaterial, THREE.Color>;
+  ship: THREE.Group;
+  /** Hull tint and opacity: red when hit, translucent blue while boosting. */
+  hullMaterial: THREE.MeshStandardMaterial;
+  flame: { uTime: THREE.IUniform<number>; uPower: THREE.IUniform<number> };
+  flames: THREE.Mesh[];
+  bubble: THREE.Mesh;
+  bubbleUniforms: {
+    uColor: THREE.IUniform<THREE.Color>;
+    uStrength: THREE.IUniform<number>;
+  };
 };
 
+/** Engine nozzle positions, in ship space. The nose points to -z. */
+export const ENGINE_OFFSETS = [-0.62, 0.62];
+
 export function createPlayerShip(): PlayerShipRig {
-    const ship = new THREE.Group();
-    ship.position.set(0, 0, 0);
+  const ship = new THREE.Group();
 
-    const shipBodyMaterial = new THREE.MeshStandardMaterial({
-        color: 0x8da2b8,
-        metalness: 0.78,
-        roughness: 0.24,
-        envMapIntensity: 0.65,
-    });
+  const body = new THREE.LatheGeometry(
+    [
+      [0.02, -2.55],
+      [0.1, -2.2],
+      [0.24, -1.55],
+      [0.36, -0.7],
+      [0.44, 0.2],
+      [0.42, 1.0],
+      [0.3, 1.5],
+      [0.01, 1.52],
+    ].map(([r, y]) => new THREE.Vector2(r, y)),
+    16,
+  );
+  const wing: [number, number][] = [
+    [0.3, -0.75],
+    [0.85, -0.35],
+    [2.35, 0.75],
+    [2.45, 1.35],
+    [1.25, 1.2],
+    [0.3, 1.3],
+  ];
+  const stripe: [number, number][] = [
+    [1.3, 0.16],
+    [1.62, 0.4],
+    [1.72, 1.2],
+    [1.35, 1.17],
+  ];
+  const canard: [number, number][] = [
+    [0.15, -1.6],
+    [0.8, -1.15],
+    [0.78, -0.98],
+    [0.2, -1.05],
+  ];
+  const hullMaterial = createHullMaterial();
+  // Always flagged transparent: toggling it mid-game would force a new shader.
+  hullMaterial.transparent = true;
+  const hull = merge([
+    part(body, 0xc9d6e4, [0, 0, 0], [HALF_PI, 0, 0], [1.05, 1, 0.8]),
+    ...[wing, mirror(wing)].map((outline, i) =>
+      part(plate(outline, 0.08), 0x9fb2c8, [0, -0.08, 0], [0, 0, i ? 0.07 : -0.07]),
+    ),
+    ...[stripe, mirror(stripe)].map((outline, i) =>
+      part(plate(outline, 0.1), 0x1e86c8, [0, -0.07, 0], [0, 0, i ? 0.07 : -0.07]),
+    ),
+    ...[canard, mirror(canard)].map((outline) =>
+      part(plate(outline, 0.05), 0x1e86c8),
+    ),
+    ...[-1, 1].flatMap((side) => [
+      part(new THREE.CylinderGeometry(0.25, 0.3, 1.7, 14), 0x5d7088, [side * 0.62, -0.02, 0.85], [HALF_PI, 0, 0]),
+      part(new THREE.CylinderGeometry(0.3, 0.24, 0.34, 14), 0x1c2836, [side * 0.62, -0.02, 1.78], [HALF_PI, 0, 0]),
+      part(new THREE.BoxGeometry(0.07, 0.75, 0.75), 0x1e86c8, [side * 0.78, 0.5, 1.15], [-0.35, 0, side * -0.3]),
+      part(new THREE.CylinderGeometry(0.05, 0.06, 1.5, 8), 0x24313f, [side * 1.75, -0.17, 0.2], [HALF_PI, 0, 0]),
+    ]),
+  ]);
+  ship.add(new THREE.Mesh(hull, hullMaterial));
 
-    const shipAccentMaterial = new THREE.MeshStandardMaterial({
-        color: 0x2f7ea4,
-        metalness: 0.82,
-        roughness: 0.18,
-        emissive: 0x12364e,
-        emissiveIntensity: 0.55,
-    });
+  const lights = merge([
+    part(new THREE.SphereGeometry(0.3, 16, 10), 0x2aa7e8, [0, 0.27, -0.55], [0, 0, 0], [0.72, 0.62, 1.9]),
+    part(new THREE.SphereGeometry(0.07, 6, 6), 0xff5566, [-2.42, -0.24, 1.3]),
+    part(new THREE.SphereGeometry(0.07, 6, 6), 0x66ffaa, [2.42, -0.24, 1.3]),
+    ...ENGINE_OFFSETS.map((x) =>
+      part(new THREE.CircleGeometry(0.24, 16), 0xbfeaff, [x, -0.02, 1.94]),
+    ),
+  ]);
+  ship.add(new THREE.Mesh(lights, createLightMaterial()));
 
-    const shipDarkMaterial = new THREE.MeshStandardMaterial({
-        color: 0x18232f,
-        metalness: 0.72,
-        roughness: 0.34,
-    });
+  const flame = { uTime: { value: 0 }, uPower: { value: 0.5 } };
+  const flameMaterial = new THREE.ShaderMaterial({
+    uniforms: flame,
+    vertexShader: flameVertex,
+    fragmentShader: flameFragment,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const flameGeometry = new THREE.ConeGeometry(0.23, 1, 14, 1, true);
+  flameGeometry.translate(0, 0.5, 0);
+  flameGeometry.rotateX(HALF_PI);
+  const flames = ENGINE_OFFSETS.map((x) => {
+    const mesh = new THREE.Mesh(flameGeometry, flameMaterial);
+    mesh.position.set(x, -0.02, 1.92);
+    mesh.renderOrder = 6;
+    ship.add(mesh);
+    return mesh;
+  });
 
-    const fuselageMain = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.56, 2.25, 18, 1, false),
-        shipBodyMaterial,
-    );
-    fuselageMain.rotation.x = Math.PI / 2;
-    ship.add(fuselageMain);
+  const bubbleUniforms = {
+    uColor: { value: new THREE.Color(0x4fc3ff) },
+    uStrength: { value: 0 },
+  };
+  const bubble = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 32, 20),
+    new THREE.ShaderMaterial({
+      uniforms: bubbleUniforms,
+      vertexShader: bubbleVertex,
+      fragmentShader: bubbleFragment,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  bubble.scale.set(2.8, 1.3, 2.9);
+  bubble.renderOrder = 7;
+  bubble.visible = false;
+  ship.add(bubble);
 
-    const fuselageFront = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.24, 0.32, 0.7, 18, 1, false),
-        shipBodyMaterial,
-    );
-    fuselageFront.rotation.x = Math.PI / 2;
-    fuselageFront.position.z = -1.35;
-    ship.add(fuselageFront);
-
-    const nose = new THREE.Mesh(
-        new THREE.ConeGeometry(0.3, 1.45, 18),
-        shipAccentMaterial,
-    );
-    nose.rotation.x = Math.PI / 2;
-    nose.position.z = -1.95;
-    ship.add(nose);
-
-    const cockpitMaterial = new THREE.MeshStandardMaterial({
-        color: 0x7be7ff,
-        emissive: 0x3ab5ff,
-        emissiveIntensity: 0.7,
-        transparent: true,
-        opacity: 0.85,
-        roughness: 0.1,
-        metalness: 0.9,
-    });
-
-    const cockpit = new THREE.Mesh(
-        new THREE.SphereGeometry(0.34, 18, 18),
-        cockpitMaterial,
-    );
-    cockpit.scale.set(0.82, 0.58, 1.05);
-    cockpit.position.set(0, 0.28, -0.48);
-    ship.add(cockpit);
-
-    const dorsalSpine = new THREE.Mesh(
-        new THREE.BoxGeometry(0.18, 0.18, 1.38),
-        shipAccentMaterial,
-    );
-    dorsalSpine.position.set(0, 0.18, 0.35);
-    ship.add(dorsalSpine);
-
-    const wingGeometry = new THREE.BoxGeometry(2.3, 0.08, 0.95);
-    const leftWing = new THREE.Mesh(wingGeometry, shipBodyMaterial);
-    leftWing.position.set(-1.18, -0.08, 0.18);
-    leftWing.rotation.z = 0.18;
-    leftWing.rotation.y = -0.22;
-    ship.add(leftWing);
-    const rightWing = leftWing.clone();
-    rightWing.position.x = 1.18;
-    rightWing.rotation.z = -0.18;
-    rightWing.rotation.y = 0.22;
-    ship.add(rightWing);
-
-    const tailFinGeometry = new THREE.BoxGeometry(0.1, 0.62, 0.82);
-    const leftTailFin = new THREE.Mesh(tailFinGeometry, shipAccentMaterial);
-    leftTailFin.position.set(-0.52, 0.3, 0.95);
-    leftTailFin.rotation.z = 0.24;
-    ship.add(leftTailFin);
-    const rightTailFin = leftTailFin.clone();
-    rightTailFin.position.x = 0.52;
-    rightTailFin.rotation.z = -0.24;
-    ship.add(rightTailFin);
-
-    const cannonGeometry = new THREE.CylinderGeometry(0.05, 0.05, 1.2, 10);
-    const leftCannon = new THREE.Mesh(cannonGeometry, shipDarkMaterial);
-    leftCannon.rotation.x = Math.PI / 2;
-    leftCannon.position.set(-1.62, -0.08, -0.42);
-    ship.add(leftCannon);
-    const rightCannon = leftCannon.clone();
-    rightCannon.position.x = 1.62;
-    ship.add(rightCannon);
-
-    const enginePodGeometry = new THREE.CylinderGeometry(0.22, 0.3, 1.08, 14);
-    const leftPod = new THREE.Mesh(enginePodGeometry, shipAccentMaterial);
-    leftPod.rotation.x = Math.PI / 2;
-    leftPod.position.set(-0.72, -0.22, 1.08);
-    ship.add(leftPod);
-    const rightPod = leftPod.clone();
-    rightPod.position.x = 0.72;
-    ship.add(rightPod);
-
-    const intakeGeometry = new THREE.CylinderGeometry(0.2, 0.2, 0.12, 12);
-    const leftIntake = new THREE.Mesh(intakeGeometry, shipDarkMaterial);
-    leftIntake.rotation.x = Math.PI / 2;
-    leftIntake.position.set(-0.72, -0.22, 0.48);
-    ship.add(leftIntake);
-    const rightIntake = leftIntake.clone();
-    rightIntake.position.x = 0.72;
-    ship.add(rightIntake);
-
-    const grillGeometry = new THREE.CylinderGeometry(0.17, 0.17, 0.12, 10);
-    const grillMaterial = new THREE.MeshStandardMaterial({
-        color: 0x112233,
-        metalness: 0.9,
-        roughness: 0.3,
-    });
-    const leftGrill = new THREE.Mesh(grillGeometry, grillMaterial);
-    leftGrill.rotation.x = Math.PI / 2;
-    leftGrill.position.set(-0.72, -0.22, 1.62);
-    ship.add(leftGrill);
-    const rightGrill = leftGrill.clone();
-    rightGrill.position.x = 0.72;
-    ship.add(rightGrill);
-
-    const muzzle = new THREE.Object3D();
-    muzzle.position.set(0, 0, -2.3);
-    ship.add(muzzle);
-
-    const shipMaterialEmissives = new Map<THREE.MeshStandardMaterial, THREE.Color>();
-    ship.traverse((child) => {
-        if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
-            shipMaterialEmissives.set(child.material, child.material.emissive.clone());
-        }
-    });
-
-    const trailMaterial = new THREE.ShaderMaterial({
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        uniforms: {
-            uTime: { value: 0 },
-            uPower: { value: 1 },
-        },
-        vertexShader: engineTrailVertex,
-        fragmentShader: engineTrailFragment,
-    });
-
-    const trail = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 2.6), trailMaterial);
-    trail.position.set(0, -0.1, 1.1);
-    trail.rotation.x = Math.PI / 2;
-    ship.add(trail);
-
-    return {
-        ship,
-        muzzle,
-        trailMaterial,
-        leftPod,
-        rightPod,
-        cockpitMaterial,
-        shipMaterialEmissives,
-    };
+  return { ship, hullMaterial, flame, flames, bubble, bubbleUniforms };
 }
